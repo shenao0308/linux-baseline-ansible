@@ -1,0 +1,27 @@
+---
+- name: Validate SSH daemon config before reload
+  ansible.builtin.command:
+    argv:
+      - sshd
+      - -t
+  changed_when: false
+  listen: reload sshd
+
+- name: Reload ssh service
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded
+  listen: reload sshd
+
+- name: Reload sysctl parameters
+  ansible.builtin.command:
+    argv:
+      - sysctl
+      - --system
+  changed_when: false
+
+- name: Restart fail2ban service
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted
+    enabled: true

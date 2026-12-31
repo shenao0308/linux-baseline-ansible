@@ -1,0 +1,46 @@
+---
+- name: Verify at least one authorized_keys file is non-empty before disabling password auth
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, pwd, sys
+        found = False
+        for uname in ("root", "{{ baseline_ops_user }}"):
+            try:
+                pw = pwd.getpwnam(uname)
+            except KeyError:
+                continue
+            ak = os.path.join(pw.pw_dir, ".ssh", "authorized_keys")
+            if os.path.isfile(ak) and os.path.getsize(ak) > 0:
+                found = True
+        sys.exit(0 if found else 1)
+  changed_when: false
+
+- name: Ensure /etc/ssh/sshd_config includes sshd_config.d drop-ins
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    line: "Include /etc/ssh/sshd_config.d/*.conf"
+    regexp: '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$'
+    insertbefore: BOF
+    validate: "sshd -t -f %s"
+  notify: reload sshd
+
+- name: Ensure /etc/ssh/sshd_config.d directory exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy prioritized SSH baseline drop-in (10-baseline.conf)
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/sshd_baseline.conf.j2"
+    dest: "{{ baseline_sshd_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "sshd -t -f %s"
+  notify: reload sshd

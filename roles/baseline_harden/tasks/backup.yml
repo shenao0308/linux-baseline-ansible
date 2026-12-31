@@ -1,0 +1,67 @@
+---
+- name: Check whether snapshot manifest already exists for this run_id
+  ansible.builtin.stat:
+    path: "{{ baseline_backup_dir }}/manifest.sha256"
+  register: baseline_manifest_stat
+
+- name: Snapshot target files and system state before modification
+  when: not baseline_manifest_stat.stat.exists
+  block:
+    - name: Create restricted backup directory
+      ansible.builtin.file:
+        path: "{{ baseline_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Capture pre-change config snapshot and manifest.sha256
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import hashlib, json, os, pwd, shutil, subprocess
+
+            bdir = "{{ baseline_backup_dir }}"
+            targets = {{ baseline_managed_files | to_json }}
+            brx = "{{ baseline_protected_backup_user }}"
+            created = []
+            manifest_lines = []
+
+            for src in targets:
+                if os.path.isfile(src):
+                    rel = src.lstrip("/").replace("/", "__")
+                    dst = os.path.join(bdir, rel)
+                    shutil.copy2(src, dst)
+                    digest = hashlib.sha256(open(dst, "rb").read()).hexdigest()
+                    manifest_lines.append(f"{digest}  {rel}")
+                else:
+                    created.append(src)
+
+            with open(os.path.join(bdir, "created_files.json"), "w", encoding="utf-8") as f:
+                json.dump(created, f, indent=2)
+
+            p_ufw = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True)
+            ufw_txt = p_ufw.stdout if p_ufw.returncode == 0 else "Status: inactive\n"
+            with open(os.path.join(bdir, "ufw_before.txt"), "w", encoding="utf-8") as f:
+                f.write(ufw_txt)
+
+            p_sys = subprocess.run(["sysctl", "-a"], capture_output=True, text=True)
+            with open(os.path.join(bdir, "sysctl_before.txt"), "w", encoding="utf-8") as f:
+                f.write(p_sys.stdout or "")
+
+            try:
+                pw = pwd.getpwnam(brx)
+                ak = os.path.join(pw.pw_dir, ".ssh", "authorized_keys")
+                if os.path.isfile(ak):
+                    digest = hashlib.sha256(open(ak, "rb").read()).hexdigest()
+                    with open(os.path.join(bdir, "backup_rx.sha256"), "w", encoding="utf-8") as f:
+                        f.write(f"{digest}  {ak}\n")
+            except KeyError:
+                pass
+
+            with open(os.path.join(bdir, "manifest.sha256"), "w", encoding="utf-8") as f:
+                f.write("\n".join(manifest_lines) + ("\n" if manifest_lines else ""))
+      args:
+        creates: "{{ baseline_backup_dir }}/manifest.sha256"

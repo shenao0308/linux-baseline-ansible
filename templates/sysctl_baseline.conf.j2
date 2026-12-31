@@ -1,0 +1,6 @@
+# Managed by linux-baseline-ansible (Balanced Production Hardening / Tier 2).
+# rp_filter=2 (loose mode) avoids breaking asymmetric cloud routing.
+
+{% for key, value in baseline_sysctl_params.items() %}
+{{ key }} = {{ value }}
+{% endfor %}

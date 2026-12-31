@@ -1,0 +1,90 @@
+---
+- name: Assert HTTP proxy returns 407 Proxy Authentication Required on proxy nodes
+  when: baseline_expect_proxy_407 | bool
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import http.client, sys
+        conn = http.client.HTTPConnection("127.0.0.1", {{ baseline_proxy_port | int }}, timeout=5)
+        conn.request("GET", "http://127.0.0.1/")
+        status = conn.getresponse().status
+        conn.close()
+        print(status)
+        sys.exit(0 if status == 407 else 1)
+  changed_when: false
+
+- name: Check if restricted backup receiver user exists
+  ansible.builtin.command:
+    argv:
+      - id
+      - "{{ baseline_protected_backup_user }}"
+  register: baseline_brx_check
+  changed_when: false
+  failed_when: false
+
+- name: Assert backup-rx keeps pubkey auth enabled in effective sshd config
+  when: baseline_brx_check.rc == 0
+  ansible.builtin.command:
+    argv:
+      - sshd
+      - -T
+      - -C
+      - "user={{ baseline_protected_backup_user }}"
+  register: baseline_brx_sshd
+  changed_when: false
+
+- name: Fail if backup-rx lost pubkeyauthentication yes
+  when: baseline_brx_check.rc == 0
+  ansible.builtin.assert:
+    that:
+      - "'pubkeyauthentication yes' in (baseline_brx_sshd.stdout | lower)"
+    fail_msg: "Regression detected: {{ baseline_protected_backup_user }} no longer allows pubkey authentication!"
+
+- name: Check for backup_rx.sha256 snapshot if present
+  when: baseline_brx_check.rc == 0
+  ansible.builtin.stat:
+    path: "{{ baseline_backup_root }}/{{ baseline_run_id }}/backup_rx.sha256"
+  register: baseline_brx_sha_stat
+
+- name: Assert backup-rx authorized_keys SHA256 is unchanged
+  when:
+    - baseline_brx_check.rc == 0
+    - baseline_brx_sha_stat.stat.exists
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - -c
+      - "{{ baseline_backup_root }}/{{ baseline_run_id }}/backup_rx.sha256"
+  changed_when: false
+
+- name: Assert control node exposes only declared external TCP ports
+  when: inventory_hostname in groups.get('control_nodes', [])
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import subprocess, sys
+        allowed = set({{ baseline_allowed_tcp_ports | to_json }})
+        out = subprocess.run(["ss", "-tulnp"], capture_output=True, text=True).stdout
+        unexpected = []
+        for line in out.splitlines():
+            if not line.strip() or line.startswith(("Netid", "State")):
+                continue
+            addr = ""
+            for tok in line.split():
+                if ":" in tok and not tok.startswith("users:"):
+                    addr = tok
+                    break
+            if not addr or addr == "*:*":
+                continue
+            host, _, port = addr.rpartition(":")
+            if not port.isdigit() or host.startswith("127.") or host in {"[::1]", "::1"}:
+                continue
+            if int(port) not in allowed:
+                unexpected.append(int(port))
+        print(f"unexpected={sorted(set(unexpected))}")
+        sys.exit(1 if unexpected else 0)
+  changed_when: false

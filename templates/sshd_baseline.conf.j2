@@ -1,0 +1,14 @@
+# Managed by linux-baseline-ansible (Balanced Production Hardening / Tier 2).
+# Placed at 10-baseline.conf for OpenSSH First-Match Wins precedence over 50-cloud-init.conf.
+# NOTE: Do not set AllowUsers here to avoid breaking restricted service accounts (e.g. backup-rx).
+
+PasswordAuthentication {{ baseline_sshd_settings.passwordauthentication }}
+PermitRootLogin {{ baseline_sshd_settings.permitrootlogin }}
+PermitEmptyPasswords {{ baseline_sshd_settings.permitemptypasswords }}
+X11Forwarding {{ baseline_sshd_settings.x11forwarding }}
+MaxAuthTries {{ baseline_sshd_settings.maxauthtries }}
+ClientAliveInterval {{ baseline_sshd_settings.clientaliveinterval }}
+ClientAliveCountMax {{ baseline_sshd_settings.clientalivecountmax }}
+LoginGraceTime {{ baseline_sshd_settings.logingracetime }}
+KbdInteractiveAuthentication {{ baseline_sshd_settings.kbdinteractiveauthentication }}
+AllowAgentForwarding {{ baseline_sshd_settings.allowagentforwarding }}

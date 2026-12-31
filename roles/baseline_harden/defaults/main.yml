@@ -1,0 +1,11 @@
+---
+baseline_backup_dir: "{{ baseline_backup_root }}/{{ baseline_run_id }}"
+baseline_managed_files:
+  - /etc/ssh/sshd_config
+  - "{{ baseline_sshd_dropin }}"
+  - "{{ baseline_sysctl_file }}"
+  - "{{ baseline_fail2ban_jail }}"
+  - /etc/passwd
+  - /etc/group
+  - /etc/shadow
+  - /etc/gshadow

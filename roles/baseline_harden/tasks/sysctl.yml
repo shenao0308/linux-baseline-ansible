@@ -1,0 +1,9 @@
+---
+- name: Deploy kernel and network sysctl baseline
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/sysctl_baseline.conf.j2"
+    dest: "{{ baseline_sysctl_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl parameters

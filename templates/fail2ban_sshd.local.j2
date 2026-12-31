@@ -1,0 +1,9 @@
+# Managed by linux-baseline-ansible (Balanced Production Hardening / Tier 2).
+# Uses systemd backend for compatibility with Debian 13 (no rsyslog) and Ubuntu 22.04.
+
+[sshd]
+enabled = true
+backend = systemd
+maxretry = {{ baseline_fail2ban_maxretry }}
+findtime = {{ baseline_fail2ban_findtime }}
+bantime = {{ baseline_fail2ban_bantime }}

@@ -1,0 +1,74 @@
+---
+- name: Install ufw, fail2ban, and python3-systemd (Debian 13 & Ubuntu 22.04 parity)
+  ansible.builtin.apt:
+    name:
+      - ufw
+      - fail2ban
+      - python3-systemd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Read current UFW status verbose
+  ansible.builtin.command:
+    argv:
+      - ufw
+      - status
+      - verbose
+  register: baseline_ufw_status
+  changed_when: false
+  failed_when: false
+
+- name: Ensure declared TCP ports are allowed in UFW before enabling
+  ansible.builtin.command:
+    argv:
+      - ufw
+      - allow
+      - "{{ item }}/tcp"
+  loop: "{{ baseline_allowed_tcp_ports }}"
+  when: "(item | string) ~ '/tcp' not in baseline_ufw_status.stdout"
+  changed_when: true
+
+- name: Set UFW default incoming policy to deny
+  ansible.builtin.command:
+    argv:
+      - ufw
+      - default
+      - deny
+      - incoming
+  when: "'deny (incoming)' not in baseline_ufw_status.stdout"
+  changed_when: true
+
+- name: Set UFW default outgoing policy to allow
+  ansible.builtin.command:
+    argv:
+      - ufw
+      - default
+      - allow
+      - outgoing
+  when: "'allow (outgoing)' not in baseline_ufw_status.stdout"
+  changed_when: true
+
+- name: Enable UFW after allow rules are in place
+  ansible.builtin.command:
+    argv:
+      - ufw
+      - --force
+      - enable
+  when: "'Status: active' not in baseline_ufw_status.stdout"
+  changed_when: true
+
+- name: Deploy fail2ban sshd baseline jail (systemd backend)
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/fail2ban_sshd.local.j2"
+    dest: "{{ baseline_fail2ban_jail }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban service
+
+- name: Ensure fail2ban service is enabled and running
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true

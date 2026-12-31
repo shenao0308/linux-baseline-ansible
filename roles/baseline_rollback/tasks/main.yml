@@ -1,0 +1,84 @@
+---
+- name: Require explicit rollback_run_id
+  ansible.builtin.assert:
+    that:
+      - rollback_run_id is defined
+      - (rollback_run_id | string | length) > 0
+    fail_msg: "Pass -e rollback_run_id=<run_id> to execute rollback."
+
+- name: Verify backup snapshot manifest integrity
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - -c
+      - manifest.sha256
+    chdir: "{{ baseline_backup_root }}/{{ rollback_run_id }}"
+  changed_when: false
+  check_mode: false
+
+- name: Restore backed up files and remove newly created drop-ins
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, os, shutil
+        bdir = "{{ baseline_backup_root }}/{{ rollback_run_id }}"
+        manifest = os.path.join(bdir, "manifest.sha256")
+        with open(manifest, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                _, rel = line.split(None, 1)
+                dst = "/" + rel.replace("__", "/")
+                shutil.copy2(os.path.join(bdir, rel), dst)
+        created_path = os.path.join(bdir, "created_files.json")
+        if os.path.isfile(created_path):
+            for path in json.load(open(created_path, encoding="utf-8")):
+                if os.path.isfile(path):
+                    os.remove(path)
+        print("RESTORED")
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Validate restored SSH configuration before reloading
+  ansible.builtin.command:
+    argv:
+      - sshd
+      - -t
+  when: not ansible_check_mode
+  changed_when: false
+
+- name: Reload ssh and sysctl after rollback
+  when: not ansible_check_mode
+  block:
+    - name: Reload ssh service
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
+
+    - name: Reload sysctl parameters
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - --system
+      changed_when: false
+
+- name: Disable UFW only if pre-change snapshot recorded inactive status
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, subprocess
+        p = os.path.join("{{ baseline_backup_root }}/{{ rollback_run_id }}", "ufw_before.txt")
+        txt = open(p, encoding="utf-8").read().lower() if os.path.isfile(p) else ""
+        if "status: inactive" in txt:
+            subprocess.run(["ufw", "disable"], check=True)
+            print("DISABLED")
+        else:
+            print("KEPT")
+  when: not ansible_check_mode
+  register: baseline_rb_ufw
+  changed_when: "'DISABLED' in baseline_rb_ufw.stdout"
