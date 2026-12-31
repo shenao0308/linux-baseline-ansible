@@ -3,16 +3,19 @@
   when: baseline_expect_proxy_407 | bool
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
-        import http.client, sys
-        conn = http.client.HTTPConnection("127.0.0.1", {{ baseline_proxy_port | int }}, timeout=5)
+        import http.client, os, sys
+        port = int(os.environ["BL_PROXY_PORT"])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("GET", "http://127.0.0.1/")
         status = conn.getresponse().status
         conn.close()
         print(status)
         sys.exit(0 if status == 407 else 1)
+  environment:
+    BL_PROXY_PORT: "{{ baseline_proxy_port | string }}"
   changed_when: false
 
 - name: Check if restricted backup receiver user exists
@@ -23,6 +26,7 @@
   register: baseline_brx_check
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: Assert backup-rx keeps pubkey auth enabled in effective sshd config
   when: baseline_brx_check.rc == 0
@@ -34,41 +38,53 @@
       - "user={{ baseline_protected_backup_user }}"
   register: baseline_brx_sshd
   changed_when: false
+  check_mode: false
 
 - name: Fail if backup-rx lost pubkeyauthentication yes
   when: baseline_brx_check.rc == 0
   ansible.builtin.assert:
     that:
-      - "'pubkeyauthentication yes' in (baseline_brx_sshd.stdout | lower)"
+      - "(baseline_brx_sshd.stdout | lower) is search('(?m)^pubkeyauthentication\\s+yes$')"
     fail_msg: "Regression detected: {{ baseline_protected_backup_user }} no longer allows pubkey authentication!"
 
-- name: Check for backup_rx.sha256 snapshot if present
-  when: baseline_brx_check.rc == 0
-  ansible.builtin.stat:
-    path: "{{ baseline_backup_root }}/{{ baseline_run_id }}/backup_rx.sha256"
-  register: baseline_brx_sha_stat
-
-- name: Assert backup-rx authorized_keys SHA256 is unchanged
+- name: Check whether backup-rx has an authorized_keys file
   when:
     - baseline_brx_check.rc == 0
-    - baseline_brx_sha_stat.stat.exists
-  ansible.builtin.command:
-    argv:
-      - sha256sum
-      - -c
-      - "{{ baseline_backup_root }}/{{ baseline_run_id }}/backup_rx.sha256"
-  changed_when: false
+    - not (baseline_verify_skip_sha256 | bool)
+  ansible.builtin.stat:
+    path: "/home/{{ baseline_protected_backup_user }}/.ssh/authorized_keys"
+  register: baseline_brx_ak_stat
+
+- name: Require matching run_id and backup_rx.sha256 snapshot when backup-rx authorized_keys exists
+  when:
+    - baseline_brx_check.rc == 0
+    - not (baseline_verify_skip_sha256 | bool)
+    - baseline_brx_ak_stat.stat.exists | default(false)
+  block:
+    - name: Assert baseline_effective_run_id is non-empty and safe
+      ansible.builtin.assert:
+        that:
+          - (baseline_effective_run_id | string) is match('^[A-Za-z0-9._-]+$')
+        fail_msg: "Pass -e baseline_run_id=<run_id> (or baseline_verify_skip_sha256=true) when verifying backup-rx."
+
+    - name: Verify backup_rx.sha256 snapshot matches authorized_keys
+      ansible.builtin.command:
+        argv:
+          - sha256sum
+          - -c
+          - "{{ baseline_backup_root }}/{{ baseline_effective_run_id }}/backup_rx.sha256"
+      changed_when: false
 
 - name: Assert control node exposes only declared external TCP ports
   when: inventory_hostname in groups.get('control_nodes', [])
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
-        import subprocess, sys
-        allowed = set({{ baseline_allowed_tcp_ports | to_json }})
-        out = subprocess.run(["ss", "-tulnp"], capture_output=True, text=True).stdout
+        import json, os, subprocess, sys
+        allowed = set(int(p) for p in json.loads(os.environ["BL_ALLOWED_PORTS"]))
+        out = subprocess.run(["ss", "-tlnp"], capture_output=True, text=True, check=True).stdout
         unexpected = []
         for line in out.splitlines():
             if not line.strip() or line.startswith(("Netid", "State")):
@@ -81,10 +97,19 @@
             if not addr or addr == "*:*":
                 continue
             host, _, port = addr.rpartition(":")
-            if not port.isdigit() or host.startswith("127.") or host in {"[::1]", "::1"}:
+            if (
+                not port.isdigit()
+                or host.startswith("127.")
+                or host.startswith("::ffff:127.")
+                or host.startswith("[::ffff:127.")
+                or host in {"[::1]", "::1"}
+            ):
                 continue
             if int(port) not in allowed:
                 unexpected.append(int(port))
         print(f"unexpected={sorted(set(unexpected))}")
         sys.exit(1 if unexpected else 0)
+  environment:
+    LC_ALL: C
+    BL_ALLOWED_PORTS: "{{ baseline_allowed_tcp_ports | to_json }}"
   changed_when: false

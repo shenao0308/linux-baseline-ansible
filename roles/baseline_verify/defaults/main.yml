@@ -1,0 +1,9 @@
+---
+baseline_backup_root: "/var/backups/linux-baseline"
+baseline_effective_run_id: "{{ baseline_run_id | default('') }}"
+baseline_protected_backup_user: "backup-rx"
+baseline_expect_proxy_407: false
+baseline_proxy_port: 23128
+baseline_allowed_tcp_ports:
+  - 22
+baseline_verify_skip_sha256: false

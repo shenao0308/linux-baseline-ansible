@@ -9,15 +9,40 @@
     update_cache: true
     cache_valid_time: 3600
 
-- name: Read current UFW status verbose
+- name: Read current UFW status verbose (safe in check mode)
   ansible.builtin.command:
     argv:
       - ufw
       - status
       - verbose
+  environment:
+    LC_ALL: C
   register: baseline_ufw_status
   changed_when: false
   failed_when: false
+  check_mode: false
+
+- name: Evaluate missing UFW IPv4 allow rules using strict line-anchored regex
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('python3') }}"
+      - -c
+      - |
+        import json, os, re
+        status_txt = os.environ["BL_UFW_TXT"]
+        ports = [int(p) for p in json.loads(os.environ["BL_PORTS"])]
+        missing = []
+        for p in ports:
+            pat = rf"(?m)^{p}/tcp\s+(?:ALLOW|LIMIT)\s+IN\s+Anywhere\s*$"
+            if not re.search(pat, status_txt):
+                missing.append(p)
+        print(json.dumps(missing))
+  environment:
+    BL_UFW_TXT: "{{ baseline_ufw_status.stdout | default('') }}"
+    BL_PORTS: "{{ baseline_allowed_tcp_ports | to_json }}"
+  register: baseline_ufw_missing_raw
+  changed_when: false
+  check_mode: false
 
 - name: Ensure declared TCP ports are allowed in UFW before enabling
   ansible.builtin.command:
@@ -25,8 +50,7 @@
       - ufw
       - allow
       - "{{ item }}/tcp"
-  loop: "{{ baseline_allowed_tcp_ports }}"
-  when: "(item | string) ~ '/tcp' not in baseline_ufw_status.stdout"
+  loop: "{{ baseline_ufw_missing_raw.stdout | from_json }}"
   changed_when: true
 
 - name: Set UFW default incoming policy to deny
@@ -36,7 +60,7 @@
       - default
       - deny
       - incoming
-  when: "'deny (incoming)' not in baseline_ufw_status.stdout"
+  when: "not (baseline_ufw_status.stdout | default('') is search('(?im)^Default:.*\\bdeny \\(incoming\\)'))"
   changed_when: true
 
 - name: Set UFW default outgoing policy to allow
@@ -46,7 +70,7 @@
       - default
       - allow
       - outgoing
-  when: "'allow (outgoing)' not in baseline_ufw_status.stdout"
+  when: "not (baseline_ufw_status.stdout | default('') is search('(?im)^Default:.*\\ballow \\(outgoing\\)'))"
   changed_when: true
 
 - name: Enable UFW after allow rules are in place
@@ -55,7 +79,7 @@
       - ufw
       - --force
       - enable
-  when: "'Status: active' not in baseline_ufw_status.stdout"
+  when: "not (baseline_ufw_status.stdout | default('') is search('(?im)^Status:\\s*active\\b'))"
   changed_when: true
 
 - name: Deploy fail2ban sshd baseline jail (systemd backend)

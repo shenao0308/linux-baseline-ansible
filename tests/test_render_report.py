@@ -53,3 +53,19 @@ def test_render_prometheus_escapes_labels():
     prom = render_prometheus([host])
     assert 'linux_baseline_score{host="proxy-\\"01\\"\\\\a\\nb",group="proxy_nodes",phase="after"} 100.0' in prom
     assert "linux_baseline_check_status{" in prom
+
+
+def test_render_prometheus_groups_metric_families_across_hosts():
+    prom = render_prometheus([_sample("proxy-01", "after", 90.0), _sample("proxy-02", "after", 100.0)])
+    score_lines = [ln for ln in prom.splitlines() if ln.startswith("linux_baseline_score{")]
+    idx_first_score = prom.splitlines().index(score_lines[0])
+    idx_second_score = prom.splitlines().index(score_lines[1])
+    assert idx_second_score == idx_first_score + 1
+
+
+def test_load_run_dir_fails_on_missing_directory(tmp_path):
+    import pytest
+    from scripts.render_report import _load_run_dir
+
+    with pytest.raises(FileNotFoundError):
+        _load_run_dir(tmp_path / "does-not-exist")

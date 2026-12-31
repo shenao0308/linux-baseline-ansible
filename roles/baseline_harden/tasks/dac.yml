@@ -19,31 +19,39 @@
     - /etc/shadow
     - /etc/gshadow
 
-- name: Tighten existing SSH directory and authorized_keys permissions
+- name: Tighten existing SSH directory, authorized_keys, and private key permissions
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
         import os, pwd
         changed = False
-        for uname in ("root", "{{ baseline_ops_user }}", "{{ baseline_protected_backup_user }}"):
+        check_only = os.environ.get("BL_CHECK_MODE") == "true"
+        for uname in ("root", os.environ["BL_OPS_USER"], os.environ["BL_BRX_USER"]):
             try:
                 pw = pwd.getpwnam(uname)
             except KeyError:
                 continue
             ssh_dir = os.path.join(pw.pw_dir, ".ssh")
             if os.path.isdir(ssh_dir):
-                mode = os.stat(ssh_dir).st_mode & 0o777
-                if mode > 0o700:
-                    os.chmod(ssh_dir, 0o700)
+                mode = os.stat(ssh_dir).st_mode & 0o7777
+                if (mode & 0o7077) != 0:
+                    if not check_only:
+                        os.chmod(ssh_dir, 0o700)
                     changed = True
             ak = os.path.join(ssh_dir, "authorized_keys")
             if os.path.isfile(ak):
-                mode = os.stat(ak).st_mode & 0o777
-                if mode > 0o600:
-                    os.chmod(ak, 0o600)
+                mode = os.stat(ak).st_mode & 0o7777
+                if (mode & 0o7177) != 0:
+                    if not check_only:
+                        os.chmod(ak, 0o600)
                     changed = True
         print("CHANGED" if changed else "OK")
+  environment:
+    BL_OPS_USER: "{{ baseline_ops_user }}"
+    BL_BRX_USER: "{{ baseline_protected_backup_user }}"
+    BL_CHECK_MODE: "{{ 'true' if ansible_check_mode else 'false' }}"
   register: baseline_ssh_dac_res
   changed_when: "'CHANGED' in baseline_ssh_dac_res.stdout"
+  check_mode: false

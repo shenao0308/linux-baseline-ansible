@@ -20,6 +20,8 @@
   hosts: localhost
   gather_facts: false
   become: false
+  vars_files:
+    - ../inventory/group_vars/all.yml
   tasks:
     - name: Generate Markdown, single-file HTML, and Prometheus textfile outputs
       ansible.builtin.command:

@@ -57,3 +57,27 @@ def test_evaluate_host_control_node_marks_proxy_tls_not_applicable():
     tls_check = next(c for c in result["checks"] if c["id"] == "BL-NET-04")
     assert tls_check["status"] == "EXCEPTION"
     assert "control" in tls_check["reason"].lower()
+
+
+def test_shadow_dac_rejects_world_readable_0444():
+    fixture = json.loads(Path("tests/fixtures/debian13_after.json").read_text(encoding="utf-8"))
+    fixture["dac_files"]["/etc/shadow"] = "444 root:shadow"
+    policy = {"allowed_tcp_ports": [22, 23128], "proxy_exception_review_date": "2027-03-31"}
+    result = evaluate_host(fixture, policy, "run-dac", "after", "2026-12-31T23:00:00Z")
+    dac02 = next(c for c in result["checks"] if c["id"] == "BL-DAC-02")
+    assert dac02["status"] == "FAIL"
+
+
+def test_manual_checks_alert_on_active_violations():
+    fixture = json.loads(Path("tests/fixtures/debian13_after.json").read_text(encoding="utf-8"))
+    fixture["shadow_empty_accounts"] = ["baduser"]
+    fixture["passwd_uid0_accounts"] = ["root", "rogue"]
+    fixture["dac_files"]["/tmp"] = "0777 root:root"
+    fixture["listening_ports_raw"] = "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\ntcp LISTEN 0 128 0.0.0.0:9999 0.0.0.0:*\n"
+    policy = {"allowed_tcp_ports": [22, 23128], "proxy_exception_review_date": "2027-03-31"}
+    result = evaluate_host(fixture, policy, "run-viol", "before", "2026-12-31T23:00:00Z")
+    by_id = {c["id"]: c for c in result["checks"]}
+    assert by_id["BL-ACC-01"]["status"] == "FAIL"
+    assert by_id["BL-ACC-02"]["status"] == "FAIL"
+    assert by_id["BL-DAC-04"]["status"] == "WARN"
+    assert by_id["BL-NET-02"]["status"] == "WARN"

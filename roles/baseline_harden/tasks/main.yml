@@ -1,4 +1,10 @@
 ---
+- name: Validate harden run_id format
+  ansible.builtin.assert:
+    that:
+      - (baseline_effective_run_id | string) is match('^[A-Za-z0-9._-]+$')
+    fail_msg: "Invalid baseline_effective_run_id; allowed characters: A-Za-z0-9._-"
+
 - name: Create pre-change backup snapshot once per run_id
   ansible.builtin.include_tasks: backup.yml
 
@@ -13,3 +19,6 @@
 
 - name: Harden kernel sysctl parameters
   ansible.builtin.include_tasks: sysctl.yml
+
+- name: Flush notified handlers before baseline_verify regression gate
+  ansible.builtin.meta: flush_handlers

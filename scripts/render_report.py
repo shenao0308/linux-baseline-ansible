@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -158,12 +159,6 @@ def render_prometheus(hosts: list[dict[str, Any]]) -> str:
     lines = [
         "# HELP linux_baseline_score Weighted compliance score (0-100, excluding MANUAL/EXCEPTION).",
         "# TYPE linux_baseline_score gauge",
-        "# HELP linux_baseline_check_status Check status (1=PASS, 0.5=WARN, 0=FAIL, -1=MANUAL/EXCEPTION).",
-        "# TYPE linux_baseline_check_status gauge",
-        "# HELP linux_baseline_checks_total Number of checks per status.",
-        "# TYPE linux_baseline_checks_total gauge",
-        "# HELP linux_baseline_last_run_timestamp_seconds Unix timestamp of audit run.",
-        "# TYPE linux_baseline_last_run_timestamp_seconds gauge",
     ]
     for h in hosts:
         host_lbl = _escape_prom_label(str(h["host"]))
@@ -173,6 +168,13 @@ def render_prometheus(hosts: list[dict[str, Any]]) -> str:
         lines.append(
             f'linux_baseline_score{{host="{host_lbl}",group="{group_lbl}",phase="{phase_lbl}"}} {score:.1f}'
         )
+
+    lines.extend([
+        "# HELP linux_baseline_check_status Check status (1=PASS, 0.5=WARN, 0=FAIL, -1=MANUAL/EXCEPTION).",
+        "# TYPE linux_baseline_check_status gauge",
+    ])
+    for h in hosts:
+        host_lbl = _escape_prom_label(str(h["host"]))
         for chk in h.get("checks", []):
             cid = _escape_prom_label(str(chk["id"]))
             sev = _escape_prom_label(str(chk["severity"]))
@@ -181,21 +183,45 @@ def render_prometheus(hosts: list[dict[str, Any]]) -> str:
             lines.append(
                 f'linux_baseline_check_status{{host="{host_lbl}",check_id="{cid}",severity="{sev}",mode="{mode}"}} {val:.1f}'
             )
+
+    lines.extend([
+        "# HELP linux_baseline_checks_total Number of checks per status.",
+        "# TYPE linux_baseline_checks_total gauge",
+    ])
+    for h in hosts:
+        host_lbl = _escape_prom_label(str(h["host"]))
         for status, count in h["summary"].get("counts", {}).items():
             st_lbl = _escape_prom_label(str(status))
             lines.append(
                 f'linux_baseline_checks_total{{host="{host_lbl}",status="{st_lbl}"}} {int(count)}'
             )
+
+    lines.extend([
+        "# HELP linux_baseline_last_run_timestamp_seconds Unix timestamp of audit run.",
+        "# TYPE linux_baseline_last_run_timestamp_seconds gauge",
+    ])
+    for h in hosts:
+        host_lbl = _escape_prom_label(str(h["host"]))
         ts = _parse_iso_ts(str(h.get("timestamp", "")))
         lines.append(f'linux_baseline_last_run_timestamp_seconds{{host="{host_lbl}"}} {ts}')
     return "\n".join(lines) + "\n"
 
 
 def _load_run_dir(run_dir: Path) -> list[dict[str, Any]]:
-    hosts = []
-    for path in sorted(run_dir.glob("*.json")):
-        hosts.append(json.loads(path.read_text(encoding="utf-8")))
-    return hosts
+    if not run_dir.is_dir():
+        raise FileNotFoundError(f"Run directory not found: {run_dir}")
+    files = sorted(run_dir.glob("*.json"))
+    if not files:
+        raise FileNotFoundError(f"No host JSON reports found in: {run_dir}")
+    return [json.loads(path.read_text(encoding="utf-8")) for path in files]
+
+
+def _write_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    os.replace(tmp, path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -211,14 +237,11 @@ def main(argv: list[str] | None = None) -> int:
     after_hosts = _load_run_dir(args.after) if args.after else None
 
     if args.out_md:
-        args.out_md.parent.mkdir(parents=True, exist_ok=True)
-        args.out_md.write_text(render_markdown(before_hosts, after_hosts), encoding="utf-8")
+        _write_atomic(args.out_md, render_markdown(before_hosts, after_hosts))
     if args.out_html:
-        args.out_html.parent.mkdir(parents=True, exist_ok=True)
-        args.out_html.write_text(render_html(before_hosts, after_hosts), encoding="utf-8")
+        _write_atomic(args.out_html, render_html(before_hosts, after_hosts))
     if args.out_prom:
-        args.out_prom.parent.mkdir(parents=True, exist_ok=True)
-        args.out_prom.write_text(render_prometheus(after_hosts or before_hosts), encoding="utf-8")
+        _write_atomic(args.out_prom, render_prometheus(after_hosts or before_hosts))
     return 0
 
 

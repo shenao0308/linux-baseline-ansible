@@ -1,0 +1,11 @@
+---
+baseline_audit_phase: "manual"
+baseline_audit_output_dir: "{{ playbook_dir }}/../artifacts/runs"
+baseline_effective_run_id: "{{ baseline_run_id | default('manual') }}"
+baseline_ops_user: "ansible"
+baseline_protected_backup_user: "backup-rx"
+baseline_proxy_tls_review_date: "2027-03-31"
+baseline_allowed_tcp_ports:
+  - 22
+baseline_expect_proxy_407: false
+baseline_proxy_port: 23128

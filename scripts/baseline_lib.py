@@ -134,8 +134,13 @@ def parse_listening_ports(raw: str) -> list[int]:
         host_part, _, port_part = local_addr.rpartition(":")
         if not port_part.isdigit():
             continue
-        # Skip loopback-only sockets (e.g., systemd-resolved 127.0.0.53:53).
-        if host_part.startswith("127.") or host_part in {"[::1]", "::1"}:
+        # Skip loopback-only sockets (e.g., systemd-resolved 127.0.0.53:53, ::ffff:127.0.0.1).
+        if (
+            host_part.startswith("127.")
+            or host_part.startswith("::ffff:127.")
+            or host_part.startswith("[::ffff:127.")
+            or host_part in {"[::1]", "::1"}
+        ):
             continue
         ports.add(int(port_part))
     return sorted(ports)
@@ -210,7 +215,8 @@ def _check_shadow_dac(raw: str) -> bool:
         mode_val = int(info["mode"], 8)
     except ValueError:
         return False
-    return mode_val <= 0o640 and info["owner"] == "root" and info["group"] in {"shadow", "root"}
+    # Bitmask check ensures no forbidden bits (e.g. world-readable 0444 or setuid/setgid).
+    return (mode_val & ~0o640) == 0 and info["owner"] == "root" and info["group"] in {"shadow", "root"}
 
 
 def _check_sysctl_group(sysctl: dict[str, str], expected_map: dict[str, str]) -> tuple[str, str]:
@@ -255,10 +261,10 @@ def evaluate_host(
 ) -> dict[str, Any]:
     """Evaluate all 20 baseline checks against collected raw host evidence."""
     group = raw.get("group", "proxy_nodes")
-    sshd = parse_sshd_t(raw.get("sshd_t", ""))
-    ufw = parse_ufw_status(raw.get("ufw_status_raw", ""))
-    ports = parse_listening_ports(raw.get("listening_ports_raw", ""))
-    sysctl = parse_sysctl_map(raw.get("sysctl_raw", ""))
+    sshd = parse_sshd_t(raw.get("sshd_t") or "")
+    ufw = parse_ufw_status(raw.get("ufw_status_raw") or "")
+    ports = parse_listening_ports(raw.get("listening_ports_raw") or "")
+    sysctl = parse_sysctl_map(raw.get("sysctl_raw") or "")
     dac_files: dict[str, str] = raw.get("dac_files", {})
     allowed_ports = sorted(int(p) for p in policy.get("allowed_tcp_ports", [22]))
     review_date = str(policy.get("proxy_exception_review_date", "2027-03-31"))
@@ -324,10 +330,10 @@ def evaluate_host(
     # Accounts (BL-ACC-01..03)
     shadow_empty = raw.get("shadow_empty_accounts")
     if shadow_empty is None:
-        shadow_empty = parse_shadow_empty(raw.get("shadow_raw", ""))
+        shadow_empty = parse_shadow_empty(raw.get("shadow_raw") or "")
     checks.append(_make_check(
         "BL-ACC-01", "ACC", "No empty-password accounts in /etc/shadow", "CRITICAL", "MANUAL",
-        "MANUAL", "0 empty-password accounts",
+        "FAIL" if shadow_empty else "MANUAL", "0 empty-password accounts",
         f"{len(shadow_empty)} empty: {', '.join(shadow_empty) if shadow_empty else 'none'}",
         "/etc/shadow (counts only)",
         "Manual review to avoid locking system accounts automatically",
@@ -335,11 +341,11 @@ def evaluate_host(
 
     uid0 = raw.get("passwd_uid0_accounts")
     if uid0 is None:
-        uid0 = parse_passwd_uid0(raw.get("passwd_raw", ""))
+        uid0 = parse_passwd_uid0(raw.get("passwd_raw") or "")
     extra_uid0 = [u for u in uid0 if u != "root"]
     checks.append(_make_check(
         "BL-ACC-02", "ACC", "No non-root UID 0 accounts", "CRITICAL", "MANUAL",
-        "MANUAL", "root only",
+        "FAIL" if extra_uid0 else "MANUAL", "root only",
         f"uid0={','.join(uid0) if uid0 else 'none'} (extra={len(extra_uid0)})",
         "/etc/passwd",
         "Manual governance for privileged accounts",
@@ -385,10 +391,11 @@ def evaluate_host(
     ))
 
     tmp_stat = dac_files.get("/tmp", "<missing>")
+    tmp_ok = _check_mode_exact(tmp_stat, "1777", "root", "root")
     suid_count = raw.get("suid_count", "unknown")
     checks.append(_make_check(
         "BL-DAC-04", "DAC", "/tmp sticky bit and SUID/SGID inventory", "LOW", "MANUAL",
-        "MANUAL", "/tmp 1777 root:root + tracked SUID count",
+        "MANUAL" if tmp_ok else "WARN", "/tmp 1777 root:root + tracked SUID count",
         f"tmp={tmp_stat}; suid_count={suid_count}",
         "stat /tmp; find / -perm -4000",
         "Baseline inventory tracked manually for drift review",
@@ -407,7 +414,7 @@ def evaluate_host(
     unexpected_ports = [p for p in ports if p not in allowed_ports]
     checks.append(_make_check(
         "BL-NET-02", "NET", "Only declared listening ports exposed externally", "HIGH", "MANUAL",
-        "MANUAL", f"allowed={allowed_ports}",
+        "WARN" if unexpected_ports else "MANUAL", f"allowed={allowed_ports}",
         f"listening={ports}; unexpected={unexpected_ports}",
         "ss -tulnp",
         "Manual review of externally bound sockets",

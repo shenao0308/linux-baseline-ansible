@@ -1,30 +1,90 @@
 ---
-- name: Verify at least one authorized_keys file is non-empty before disabling password auth
+- name: Verify at least one real SSH public key exists and PubkeyAuthentication is allowed
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
-        import os, pwd, sys
+        import os, pwd, re, subprocess, sys
         found = False
-        for uname in ("root", "{{ baseline_ops_user }}"):
+        for uname in ("root", os.environ["BL_OPS_USER"]):
             try:
                 pw = pwd.getpwnam(uname)
             except KeyError:
                 continue
             ak = os.path.join(pw.pw_dir, ".ssh", "authorized_keys")
-            if os.path.isfile(ak) and os.path.getsize(ak) > 0:
-                found = True
-        sys.exit(0 if found else 1)
+            if os.path.isfile(ak):
+                with open(ak, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        s = line.strip()
+                        if s and not s.startswith("#"):
+                            found = True
+                            break
+        if not found:
+            print("NO_AUTHORIZED_KEYS", file=sys.stderr)
+            sys.exit(1)
+        p = subprocess.run(["sshd", "-T"], capture_output=True, text=True, timeout=15)
+        if p.returncode != 0 or not re.search(r"(?im)^pubkeyauthentication\s+yes$", p.stdout):
+            print("PUBKEY_AUTH_NOT_ENABLED", file=sys.stderr)
+            sys.exit(1)
+  environment:
+    BL_OPS_USER: "{{ baseline_ops_user }}"
   changed_when: false
+  check_mode: false
 
-- name: Ensure /etc/ssh/sshd_config includes sshd_config.d drop-ins
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    line: "Include /etc/ssh/sshd_config.d/*.conf"
-    regexp: '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$'
-    insertbefore: BOF
-    validate: "sshd -t -f %s"
+- name: Ensure Include /etc/ssh/sshd_config.d/*.conf precedes active directives
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('python3') }}"
+      - -c
+      - |
+        import os, re, shutil, subprocess, sys
+        cfg = "/etc/ssh/sshd_config"
+        inc_line = "Include /etc/ssh/sshd_config.d/*.conf"
+        inc_re = re.compile(r"^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$")
+        with open(cfg, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+
+        first_active = None
+        inc_idx = None
+        for idx, line in enumerate(lines):
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            if first_active is None:
+                first_active = idx
+            if inc_re.match(line) and inc_idx is None:
+                inc_idx = idx
+
+        if inc_idx is not None and inc_idx == first_active:
+            print("OK")
+            sys.exit(0)
+
+        new_lines = [ln for ln in lines if not inc_re.match(ln)]
+        new_lines.insert(0, inc_line)
+        if os.environ.get("BL_CHECK_MODE") == "true":
+            print("CHANGED")
+            sys.exit(0)
+
+        backup = cfg + ".bl_tmp_bak"
+        shutil.copy2(cfg, backup)
+        try:
+            with open(cfg, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(new_lines) + "\n")
+            p = subprocess.run(["sshd", "-t"], capture_output=True, text=True)
+            if p.returncode != 0:
+                shutil.copy2(backup, cfg)
+                print(p.stderr, file=sys.stderr)
+                sys.exit(1)
+        finally:
+            if os.path.exists(backup):
+                os.remove(backup)
+        print("CHANGED")
+  environment:
+    BL_CHECK_MODE: "{{ 'true' if ansible_check_mode else 'false' }}"
+  register: baseline_sshd_inc
+  changed_when: "'CHANGED' in baseline_sshd_inc.stdout"
+  check_mode: false
   notify: reload sshd
 
 - name: Ensure /etc/ssh/sshd_config.d directory exists
@@ -35,12 +95,51 @@
     group: root
     mode: "0755"
 
-- name: Deploy prioritized SSH baseline drop-in (10-baseline.conf)
-  ansible.builtin.template:
-    src: "{{ playbook_dir }}/../templates/sshd_baseline.conf.j2"
-    dest: "{{ baseline_sshd_dropin }}"
-    owner: root
-    group: root
-    mode: "0644"
-    validate: "sshd -t -f %s"
-  notify: reload sshd
+- name: Check whether SSH drop-in previously existed
+  ansible.builtin.stat:
+    path: "{{ baseline_sshd_dropin }}"
+  register: baseline_dropin_stat
+
+- name: Capture previous drop-in content for immediate rescue rollback
+  when: baseline_dropin_stat.stat.exists
+  ansible.builtin.slurp:
+    src: "{{ baseline_sshd_dropin }}"
+  register: baseline_dropin_prev
+
+- name: Deploy prioritized SSH baseline drop-in (10-baseline.conf) with merged sshd -t guard
+  block:
+    - name: Render 10-baseline.conf
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/sshd_baseline.conf.j2"
+        dest: "{{ baseline_sshd_dropin }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: reload sshd
+
+    - name: Validate merged OpenSSH configuration (sshd -t)
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - sshd
+          - -t
+      changed_when: false
+  rescue:
+    - name: Remove invalid newly created SSH drop-in
+      when: not baseline_dropin_stat.stat.exists
+      ansible.builtin.file:
+        path: "{{ baseline_sshd_dropin }}"
+        state: absent
+
+    - name: Restore previous SSH drop-in after validation failure
+      when: baseline_dropin_stat.stat.exists
+      ansible.builtin.copy:
+        content: "{{ baseline_dropin_prev.content | b64decode }}"
+        dest: "{{ baseline_sshd_dropin }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Abort hardening after restoring valid SSH drop-in
+      ansible.builtin.fail:
+        msg: "Merged sshd -t validation failed; restored previous drop-in state."

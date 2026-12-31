@@ -1,10 +1,10 @@
 ---
-- name: Require explicit rollback_run_id
+- name: Require explicit safe rollback_run_id
   ansible.builtin.assert:
     that:
       - rollback_run_id is defined
-      - (rollback_run_id | string | length) > 0
-    fail_msg: "Pass -e rollback_run_id=<run_id> to execute rollback."
+      - (rollback_run_id | string) is match('^[A-Za-z0-9._-]+$')
+    fail_msg: "Pass -e rollback_run_id=<run_id> (characters A-Za-z0-9._-) to execute rollback."
 
 - name: Verify backup snapshot manifest integrity
   ansible.builtin.command:
@@ -16,29 +16,41 @@
   changed_when: false
   check_mode: false
 
-- name: Restore backed up files and remove newly created drop-ins
+- name: Restore config blobs, DAC metadata, and remove newly created drop-ins
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
         import json, os, shutil
-        bdir = "{{ baseline_backup_root }}/{{ rollback_run_id }}"
-        manifest = os.path.join(bdir, "manifest.sha256")
-        with open(manifest, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                _, rel = line.split(None, 1)
-                dst = "/" + rel.replace("__", "/")
-                shutil.copy2(os.path.join(bdir, rel), dst)
+        bdir = os.path.join(os.environ["BL_BACKUP_ROOT"], os.environ["BL_RUN_ID"])
+        map_path = os.path.join(bdir, "manifest.json")
+        if os.path.isfile(map_path):
+            with open(map_path, encoding="utf-8") as f:
+                blob_map = json.load(f)
+            for blob, meta in blob_map.items():
+                src = os.path.join(bdir, blob)
+                dst = meta["path"]
+                shutil.copy2(src, dst)
+                os.chown(dst, int(meta["uid"]), int(meta["gid"]))
+                os.chmod(dst, int(meta["mode"]))
         created_path = os.path.join(bdir, "created_files.json")
         if os.path.isfile(created_path):
-            for path in json.load(open(created_path, encoding="utf-8")):
-                if os.path.isfile(path):
-                    os.remove(path)
+            with open(created_path, encoding="utf-8") as f:
+                for path in json.load(f):
+                    if os.path.isfile(path):
+                        os.remove(path)
+        dac_path = os.path.join(bdir, "dac_before.json")
+        if os.path.isfile(dac_path):
+            with open(dac_path, encoding="utf-8") as f:
+                for path, meta in json.load(f).items():
+                    if os.path.exists(path):
+                        os.chown(path, int(meta["uid"]), int(meta["gid"]))
+                        os.chmod(path, int(meta["mode"]))
         print("RESTORED")
+  environment:
+    BL_BACKUP_ROOT: "{{ baseline_backup_root }}"
+    BL_RUN_ID: "{{ rollback_run_id }}"
   when: not ansible_check_mode
   changed_when: true
 
@@ -50,7 +62,7 @@
   when: not ansible_check_mode
   changed_when: false
 
-- name: Reload ssh and sysctl after rollback
+- name: Reload ssh, restore runtime sysctl keys, and reload fail2ban if active
   when: not ansible_check_mode
   block:
     - name: Reload ssh service
@@ -58,27 +70,74 @@
         name: ssh
         state: reloaded
 
-    - name: Reload sysctl parameters
+    - name: Reload sysctl files
       ansible.builtin.command:
         argv:
           - sysctl
           - --system
       changed_when: false
 
+    - name: Restore managed runtime sysctl values from pre-change snapshot
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter | default('python3') }}"
+          - -c
+          - |
+            import json, os, subprocess
+            bdir = os.path.join(os.environ["BL_BACKUP_ROOT"], os.environ["BL_RUN_ID"])
+            managed = set(json.loads(os.environ["BL_SYSCTL_KEYS"]))
+            snap = os.path.join(bdir, "sysctl_before.txt")
+            if os.path.isfile(snap):
+                with open(snap, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if "=" not in line:
+                            continue
+                        k, _, v = line.partition("=")
+                        k = k.strip()
+                        v = " ".join(v.strip().split())
+                        if k in managed:
+                            subprocess.run(["sysctl", "-w", f"{k}={v}"], check=False)
+            print("SYSCTL_RESTORED")
+      environment:
+        BL_BACKUP_ROOT: "{{ baseline_backup_root }}"
+        BL_RUN_ID: "{{ rollback_run_id }}"
+        BL_SYSCTL_KEYS: "{{ baseline_sysctl_params.keys() | list | to_json }}"
+      changed_when: true
+
+    - name: Check whether fail2ban is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - fail2ban
+      register: baseline_rb_f2b
+      changed_when: false
+      failed_when: false
+
+    - name: Restart fail2ban if active so removed jail unloads
+      when: baseline_rb_f2b.rc == 0
+      ansible.builtin.service:
+        name: fail2ban
+        state: restarted
+
 - name: Disable UFW only if pre-change snapshot recorded inactive status
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
         import os, subprocess
-        p = os.path.join("{{ baseline_backup_root }}/{{ rollback_run_id }}", "ufw_before.txt")
-        txt = open(p, encoding="utf-8").read().lower() if os.path.isfile(p) else ""
+        p = os.path.join(os.environ["BL_BACKUP_ROOT"], os.environ["BL_RUN_ID"], "ufw_before.txt")
+        with open(p, encoding="utf-8", errors="replace") as f:
+            txt = f.read().lower()
         if "status: inactive" in txt:
             subprocess.run(["ufw", "disable"], check=True)
             print("DISABLED")
         else:
             print("KEPT")
+  environment:
+    BL_BACKUP_ROOT: "{{ baseline_backup_root }}"
+    BL_RUN_ID: "{{ rollback_run_id }}"
   when: not ansible_check_mode
   register: baseline_rb_ufw
   changed_when: "'DISABLED' in baseline_rb_ufw.stdout"

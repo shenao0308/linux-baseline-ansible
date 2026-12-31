@@ -3,6 +3,8 @@
   hosts: all
   become: true
   gather_facts: false
+  vars_files:
+    - ../inventory/group_vars/all.yml
   tasks:
     - name: Verify control-node dedicated public key exists locally
       ansible.builtin.stat:
@@ -23,6 +25,13 @@
       delegate_to: localhost
       become: false
       register: baseline_ops_pubkey
+
+    - name: Validate dedicated public key is a single non-empty SSH key line
+      ansible.builtin.assert:
+        that:
+          - (baseline_ops_pubkey.content | b64decode | trim) is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\s+\S+')
+          - (baseline_ops_pubkey.content | b64decode | trim).splitlines() | length == 1
+        fail_msg: "Public key file must contain exactly one valid SSH public key line."
 
     - name: Ensure dedicated ops user exists
       ansible.builtin.user:

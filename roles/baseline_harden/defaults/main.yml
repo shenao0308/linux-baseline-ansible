@@ -1,10 +1,48 @@
 ---
-baseline_backup_dir: "{{ baseline_backup_root }}/{{ baseline_run_id }}"
+baseline_backup_root: "/var/backups/linux-baseline"
+baseline_effective_run_id: "{{ baseline_run_id | default('manual') }}"
+baseline_backup_dir: "{{ baseline_backup_root }}/{{ baseline_effective_run_id }}"
+baseline_ops_user: "ansible"
+baseline_protected_backup_user: "backup-rx"
+baseline_sshd_dropin: "/etc/ssh/sshd_config.d/10-baseline.conf"
+baseline_sshd_settings:
+  passwordauthentication: "no"
+  permitrootlogin: "prohibit-password"
+  permitemptypasswords: "no"
+  x11forwarding: "no"
+  maxauthtries: "4"
+  clientaliveinterval: "300"
+  clientalivecountmax: "2"
+  logingracetime: "30"
+  kbdinteractiveauthentication: "no"
+  allowagentforwarding: "no"
+baseline_sysctl_file: "/etc/sysctl.d/99-linux-baseline.conf"
+baseline_sysctl_params:
+  net.ipv4.conf.all.rp_filter: "2"
+  net.ipv4.conf.default.rp_filter: "2"
+  net.ipv4.tcp_syncookies: "1"
+  net.ipv4.conf.all.accept_redirects: "0"
+  net.ipv4.conf.default.accept_redirects: "0"
+  net.ipv4.conf.all.send_redirects: "0"
+  net.ipv4.conf.default.send_redirects: "0"
+  net.ipv4.conf.all.accept_source_route: "0"
+  net.ipv4.conf.default.accept_source_route: "0"
+  kernel.kptr_restrict: "1"
+  kernel.dmesg_restrict: "1"
+  kernel.randomize_va_space: "2"
+  fs.suid_dumpable: "0"
+baseline_fail2ban_jail: "/etc/fail2ban/jail.d/sshd-baseline.local"
+baseline_fail2ban_maxretry: 5
+baseline_fail2ban_findtime: "10m"
+baseline_fail2ban_bantime: "1h"
+baseline_allowed_tcp_ports:
+  - 22
 baseline_managed_files:
   - /etc/ssh/sshd_config
   - "{{ baseline_sshd_dropin }}"
   - "{{ baseline_sysctl_file }}"
   - "{{ baseline_fail2ban_jail }}"
+baseline_dac_metadata_paths:
   - /etc/passwd
   - /etc/group
   - /etc/shadow

@@ -4,7 +4,7 @@
     path: "{{ baseline_backup_dir }}/manifest.sha256"
   register: baseline_manifest_stat
 
-- name: Snapshot target files and system state before modification
+- name: Snapshot target files and metadata before modification
   when: not baseline_manifest_stat.stat.exists
   block:
     - name: Create restricted backup directory
@@ -15,47 +15,83 @@
         group: root
         mode: "0700"
 
-    - name: Capture pre-change config snapshot and manifest.sha256
+    - name: Capture collision-free config snapshot, DAC metadata, and manifest.sha256
       ansible.builtin.command:
         argv:
-          - python3
+          - "{{ ansible_python_interpreter | default('python3') }}"
           - -c
           - |
             import hashlib, json, os, pwd, shutil, subprocess
 
-            bdir = "{{ baseline_backup_dir }}"
-            targets = {{ baseline_managed_files | to_json }}
-            brx = "{{ baseline_protected_backup_user }}"
+            bdir = os.environ["BL_BACKUP_DIR"]
+            targets = json.loads(os.environ["BL_MANAGED_FILES"])
+            dac_paths = json.loads(os.environ["BL_DAC_PATHS"])
+            brx = os.environ["BL_BRX_USER"]
+            ops_user = os.environ["BL_OPS_USER"]
+
+            blob_map = {}
             created = []
             manifest_lines = []
+            idx = 0
 
             for src in targets:
                 if os.path.isfile(src):
-                    rel = src.lstrip("/").replace("/", "__")
-                    dst = os.path.join(bdir, rel)
+                    blob = f"blob-{idx:03d}"
+                    idx += 1
+                    dst = os.path.join(bdir, blob)
                     shutil.copy2(src, dst)
-                    digest = hashlib.sha256(open(dst, "rb").read()).hexdigest()
-                    manifest_lines.append(f"{digest}  {rel}")
+                    st = os.stat(src)
+                    blob_map[blob] = {"path": src, "mode": st.st_mode & 0o7777, "uid": st.st_uid, "gid": st.st_gid}
+                    with open(dst, "rb") as f:
+                        digest = hashlib.sha256(f.read()).hexdigest()
+                    manifest_lines.append(f"{digest}  {blob}")
                 else:
                     created.append(src)
 
+            with open(os.path.join(bdir, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump(blob_map, f, indent=2)
             with open(os.path.join(bdir, "created_files.json"), "w", encoding="utf-8") as f:
                 json.dump(created, f, indent=2)
 
-            p_ufw = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True)
-            ufw_txt = p_ufw.stdout if p_ufw.returncode == 0 else "Status: inactive\n"
+            dac_before = {}
+            extra_paths = list(dac_paths)
+            for uname in ("root", ops_user, brx):
+                try:
+                    pw = pwd.getpwnam(uname)
+                except KeyError:
+                    continue
+                extra_paths.append(os.path.join(pw.pw_dir, ".ssh"))
+                extra_paths.append(os.path.join(pw.pw_dir, ".ssh", "authorized_keys"))
+
+            for p in extra_paths:
+                if os.path.exists(p):
+                    st = os.stat(p)
+                    dac_before[p] = {"mode": st.st_mode & 0o7777, "uid": st.st_uid, "gid": st.st_gid}
+            with open(os.path.join(bdir, "dac_before.json"), "w", encoding="utf-8") as f:
+                json.dump(dac_before, f, indent=2)
+
+            try:
+                p_ufw = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=15)
+                ufw_txt = p_ufw.stdout if p_ufw.returncode == 0 else "Status: inactive\n"
+            except FileNotFoundError:
+                ufw_txt = "Status: inactive\n"
             with open(os.path.join(bdir, "ufw_before.txt"), "w", encoding="utf-8") as f:
                 f.write(ufw_txt)
 
-            p_sys = subprocess.run(["sysctl", "-a"], capture_output=True, text=True)
+            try:
+                p_sys = subprocess.run(["sysctl", "-a"], capture_output=True, text=True, timeout=15)
+                sys_txt = p_sys.stdout or ""
+            except FileNotFoundError:
+                sys_txt = ""
             with open(os.path.join(bdir, "sysctl_before.txt"), "w", encoding="utf-8") as f:
-                f.write(p_sys.stdout or "")
+                f.write(sys_txt)
 
             try:
                 pw = pwd.getpwnam(brx)
                 ak = os.path.join(pw.pw_dir, ".ssh", "authorized_keys")
                 if os.path.isfile(ak):
-                    digest = hashlib.sha256(open(ak, "rb").read()).hexdigest()
+                    with open(ak, "rb") as f:
+                        digest = hashlib.sha256(f.read()).hexdigest()
                     with open(os.path.join(bdir, "backup_rx.sha256"), "w", encoding="utf-8") as f:
                         f.write(f"{digest}  {ak}\n")
             except KeyError:
@@ -65,3 +101,10 @@
                 f.write("\n".join(manifest_lines) + ("\n" if manifest_lines else ""))
       args:
         creates: "{{ baseline_backup_dir }}/manifest.sha256"
+      environment:
+        LC_ALL: C
+        BL_BACKUP_DIR: "{{ baseline_backup_dir }}"
+        BL_MANAGED_FILES: "{{ baseline_managed_files | to_json }}"
+        BL_DAC_PATHS: "{{ baseline_dac_metadata_paths | to_json }}"
+        BL_BRX_USER: "{{ baseline_protected_backup_user }}"
+        BL_OPS_USER: "{{ baseline_ops_user }}"

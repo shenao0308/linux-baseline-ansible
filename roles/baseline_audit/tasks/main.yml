@@ -1,7 +1,13 @@
 ---
+- name: Validate audit run_id format
+  ansible.builtin.assert:
+    that:
+      - (baseline_effective_run_id | string) is match('^[A-Za-z0-9._-]+$')
+    fail_msg: "Invalid baseline_effective_run_id; allowed characters: A-Za-z0-9._-"
+
 - name: Ensure local audit output directory exists
   ansible.builtin.file:
-    path: "{{ baseline_audit_output_dir }}/{{ baseline_run_id }}"
+    path: "{{ baseline_audit_output_dir }}/{{ baseline_effective_run_id }}"
     state: directory
     mode: "0755"
   delegate_to: localhost
@@ -12,7 +18,7 @@
 - name: Collect raw effective-state baseline evidence (read-only)
   ansible.builtin.command:
     argv:
-      - python3
+      - "{{ ansible_python_interpreter | default('python3') }}"
       - -c
       - |
         import http.client, json, os, pwd, re, subprocess
@@ -21,35 +27,40 @@
             try:
                 p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
                 return p.returncode, (p.stdout or "")
-            except Exception as e:
+            except Exception:
                 return 1, ""
 
-        group = "{{ 'control_nodes' if inventory_hostname in groups.get('control_nodes', []) else 'proxy_nodes' }}"
-        ops_user = "{{ baseline_ops_user }}"
-        brx_user = "{{ baseline_protected_backup_user }}"
-        expect_proxy = {{ 'True' if baseline_expect_proxy_407 | bool else 'False' }}
-        proxy_port = {{ baseline_proxy_port | int }}
+        host_name = os.environ["BL_HOST"]
+        group = os.environ["BL_GROUP"]
+        ops_user = os.environ["BL_OPS_USER"]
+        brx_user = os.environ["BL_BRX_USER"]
+        expect_proxy = os.environ["BL_EXPECT_PROXY"] == "true"
+        proxy_port = int(os.environ["BL_PROXY_PORT"])
 
         os_name = "unknown"
         if os.path.exists("/etc/os-release"):
-            for line in open("/etc/os-release", encoding="utf-8"):
-                if line.startswith("PRETTY_NAME="):
-                    os_name = line.split("=", 1)[1].strip().strip('"')
-                    break
+            with open("/etc/os-release", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.startswith("PRETTY_NAME="):
+                        os_name = line.split("=", 1)[1].strip().strip('"')
+                        break
 
-        _, sshd_t = run(["sshd", "-T"])
+        rc_sshd, sshd_t = run(["sshd", "-T"])
+        if rc_sshd != 0:
+            sshd_t = ""
 
         shadow_empty = []
         if os.path.exists("/etc/shadow"):
-            for line in open("/etc/shadow", encoding="utf-8"):
-                parts = line.strip().split(":")
-                if len(parts) >= 2 and parts[1] == "":
-                    shadow_empty.append(parts[0])
+            with open("/etc/shadow", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    stripped = line.strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    parts = stripped.split(":")
+                    if len(parts) >= 2 and parts[1] == "":
+                        shadow_empty.append(parts[0])
 
-        uid0 = []
-        for entry in pwd.getpwall():
-            if entry.pw_uid == 0:
-                uid0.append(entry.pw_name)
+        uid0 = [entry.pw_name for entry in pwd.getpwall() if entry.pw_uid == 0]
 
         rc_ops, _ = run(["id", ops_user])
         ops_exists = rc_ops == 0
@@ -72,23 +83,23 @@
                 continue
             ssh_dir = os.path.join(pw.pw_dir, ".ssh")
             if os.path.isdir(ssh_dir):
-                mode = os.stat(ssh_dir).st_mode & 0o777
-                if mode > 0o700:
+                mode = os.stat(ssh_dir).st_mode & 0o7777
+                if (mode & 0o7077) != 0:
                     ssh_dac_issues.append(f"{ssh_dir} mode {oct(mode)[2:]}")
             ak = os.path.join(ssh_dir, "authorized_keys")
             if os.path.isfile(ak):
-                mode = os.stat(ak).st_mode & 0o777
-                if mode > 0o600:
+                mode = os.stat(ak).st_mode & 0o7777
+                if (mode & 0o7177) != 0:
                     ssh_dac_issues.append(f"{ak} mode {oct(mode)[2:]}")
 
-        _, suid_out = run(["find", "/usr", "/bin", "/sbin", "-xdev", "-perm", "-4000", "-type", "f"])
+        _, suid_out = run(["find", "/", "-xdev", "-perm", "-4000", "-type", "f"])
         suid_count = len([ln for ln in suid_out.splitlines() if ln.strip()])
 
         rc_ufw, ufw_out = run(["ufw", "status", "verbose"])
         if rc_ufw != 0:
             ufw_out = "Status: inactive\n"
 
-        _, ss_out = run(["ss", "-tulnp"])
+        _, ss_out = run(["ss", "-tlnp"])
 
         rc_f2b, f2b_out = run(["systemctl", "is-active", "fail2ban"])
         f2b_active = rc_f2b == 0 and f2b_out.strip() == "active"
@@ -135,11 +146,11 @@
         brx_present = rc_brx == 0
         brx_pubkey_allowed = None
         if brx_present:
-            _, brx_sshd = run(["sshd", "-T", "-C", f"user={brx_user}"])
-            brx_pubkey_allowed = bool(re.search(r"(?im)^pubkeyauthentication\s+yes$", brx_sshd))
+            rc_brx_ssh, brx_sshd = run(["sshd", "-T", "-C", f"user={brx_user}"])
+            brx_pubkey_allowed = rc_brx_ssh == 0 and bool(re.search(r"(?im)^pubkeyauthentication\s+yes$", brx_sshd))
 
         payload = {
-            "host": "{{ inventory_hostname }}",
+            "host": host_name,
             "group": group,
             "os": os_name,
             "sshd_t": sshd_t,
@@ -162,43 +173,49 @@
             "backup_rx_pubkey_allowed": brx_pubkey_allowed,
         }
         print(json.dumps(payload))
+  environment:
+    LC_ALL: C
+    BL_HOST: "{{ inventory_hostname }}"
+    BL_GROUP: "{{ 'control_nodes' if inventory_hostname in groups.get('control_nodes', []) else ('proxy_nodes' if inventory_hostname in groups.get('proxy_nodes', []) else 'default') }}"
+    BL_OPS_USER: "{{ baseline_ops_user }}"
+    BL_BRX_USER: "{{ baseline_protected_backup_user }}"
+    BL_EXPECT_PROXY: "{{ 'true' if baseline_expect_proxy_407 | bool else 'false' }}"
+    BL_PROXY_PORT: "{{ baseline_proxy_port | string }}"
   register: baseline_raw_collect
   changed_when: false
 
-- name: Stage raw evidence locally for evaluation
-  ansible.builtin.copy:
-    content: "{{ baseline_raw_collect.stdout }}"
-    dest: "{{ baseline_audit_output_dir }}/{{ baseline_run_id }}/.raw_{{ inventory_hostname }}.json"
-    mode: "0600"
+- name: Stage, evaluate, and clean up raw evidence locally
   delegate_to: localhost
   become: false
-  changed_when: false
+  block:
+    - name: Stage raw evidence locally for evaluation
+      ansible.builtin.copy:
+        content: "{{ baseline_raw_collect.stdout }}"
+        dest: "{{ baseline_audit_output_dir }}/{{ baseline_effective_run_id }}/.raw_{{ inventory_hostname }}.json"
+        mode: "0600"
+      changed_when: false
 
-- name: Evaluate 20 baseline checks and write structured JSON report
-  ansible.builtin.command:
-    argv:
-      - "{{ ansible_playbook_python }}"
-      - "{{ playbook_dir }}/../scripts/baseline_lib.py"
-      - --input
-      - "{{ baseline_audit_output_dir }}/{{ baseline_run_id }}/.raw_{{ inventory_hostname }}.json"
-      - --output
-      - "{{ baseline_audit_output_dir }}/{{ baseline_run_id }}/{{ inventory_hostname }}.json"
-      - --run-id
-      - "{{ baseline_run_id }}"
-      - --phase
-      - "{{ baseline_audit_phase }}"
-      - --allowed-ports
-      - "{{ baseline_allowed_tcp_ports | join(',') }}"
-      - --review-date
-      - "{{ baseline_proxy_tls_review_date }}"
-  delegate_to: localhost
-  become: false
-  changed_when: false
-
-- name: Remove temporary raw evidence file
-  ansible.builtin.file:
-    path: "{{ baseline_audit_output_dir }}/{{ baseline_run_id }}/.raw_{{ inventory_hostname }}.json"
-    state: absent
-  delegate_to: localhost
-  become: false
-  changed_when: false
+    - name: Evaluate 20 baseline checks and write structured JSON report
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../scripts/baseline_lib.py"
+          - --input
+          - "{{ baseline_audit_output_dir }}/{{ baseline_effective_run_id }}/.raw_{{ inventory_hostname }}.json"
+          - --output
+          - "{{ baseline_audit_output_dir }}/{{ baseline_effective_run_id }}/{{ inventory_hostname }}.json"
+          - --run-id
+          - "{{ baseline_effective_run_id }}"
+          - --phase
+          - "{{ baseline_audit_phase }}"
+          - --allowed-ports
+          - "{{ baseline_allowed_tcp_ports | join(',') }}"
+          - --review-date
+          - "{{ baseline_proxy_tls_review_date }}"
+      changed_when: false
+  always:
+    - name: Remove temporary raw evidence file
+      ansible.builtin.file:
+        path: "{{ baseline_audit_output_dir }}/{{ baseline_effective_run_id }}/.raw_{{ inventory_hostname }}.json"
+        state: absent
+      changed_when: false
