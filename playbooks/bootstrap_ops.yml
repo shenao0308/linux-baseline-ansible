@@ -1,0 +1,58 @@
+---
+- name: Bootstrap dedicated Ansible ops account (retains root key login for fallback)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Verify control-node dedicated public key exists locally
+      ansible.builtin.stat:
+        path: "{{ baseline_ops_pubkey_path }}"
+      delegate_to: localhost
+      become: false
+      register: baseline_ops_pub_stat
+
+    - name: Fail clearly if dedicated public key is missing
+      ansible.builtin.assert:
+        that:
+          - baseline_ops_pub_stat.stat.exists
+        fail_msg: "Generate a dedicated key on the control node first: ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_ansible"
+
+    - name: Read control-node dedicated public key
+      ansible.builtin.slurp:
+        src: "{{ baseline_ops_pubkey_path }}"
+      delegate_to: localhost
+      become: false
+      register: baseline_ops_pubkey
+
+    - name: Ensure dedicated ops user exists
+      ansible.builtin.user:
+        name: "{{ baseline_ops_user }}"
+        shell: /bin/bash
+        create_home: true
+        state: present
+
+    - name: Ensure ops user .ssh directory has strict permissions
+      ansible.builtin.file:
+        path: "/home/{{ baseline_ops_user }}/.ssh"
+        state: directory
+        owner: "{{ baseline_ops_user }}"
+        group: "{{ baseline_ops_user }}"
+        mode: "0700"
+
+    - name: Install dedicated public key into ops user authorized_keys
+      ansible.builtin.lineinfile:
+        path: "/home/{{ baseline_ops_user }}/.ssh/authorized_keys"
+        line: "{{ baseline_ops_pubkey.content | b64decode | trim }}"
+        create: true
+        owner: "{{ baseline_ops_user }}"
+        group: "{{ baseline_ops_user }}"
+        mode: "0600"
+
+    - name: Configure validated passwordless sudoers drop-in for ops user
+      ansible.builtin.copy:
+        content: "{{ baseline_ops_user }} ALL=(ALL) NOPASSWD:ALL\n"
+        dest: "/etc/sudoers.d/90-{{ baseline_ops_user }}-ops"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"

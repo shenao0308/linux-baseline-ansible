@@ -1,0 +1,8 @@
+---
+- name: Roll back baseline changes from a verified snapshot manifest
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: baseline_rollback

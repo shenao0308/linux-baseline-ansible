@@ -1,0 +1,16 @@
+---
+- name: Run read-only Linux security baseline audit
+  hosts: all
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Pin shared run_id across all hosts in this audit run
+      ansible.builtin.set_fact:
+        _baseline_pinned_run_id: "{{ baseline_run_id if (baseline_run_id | length > 0) else lookup('pipe', 'date -u +%Y%m%dT%H%M%SZ') }}"
+      run_once: true
+
+    - name: Propagate pinned run_id to each host
+      ansible.builtin.set_fact:
+        baseline_run_id: "{{ hostvars[ansible_play_hosts[0]]['_baseline_pinned_run_id'] }}"
+  roles:
+    - role: baseline_audit

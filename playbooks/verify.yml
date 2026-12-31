@@ -1,0 +1,7 @@
+---
+- name: Run business and security regression guardrails
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: baseline_verify

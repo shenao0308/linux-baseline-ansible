@@ -1,0 +1,39 @@
+---
+- name: Capture pre-hardening baseline audit
+  ansible.builtin.import_playbook: audit.yml
+  vars:
+    baseline_audit_phase: "before"
+    baseline_run_id: "{{ site_before_run_id | default('site-before') }}"
+
+- name: Harden and verify nodes serially
+  ansible.builtin.import_playbook: harden.yml
+  vars:
+    baseline_run_id: "{{ site_harden_run_id | default('site-harden') }}"
+
+- name: Capture post-hardening baseline audit
+  ansible.builtin.import_playbook: audit.yml
+  vars:
+    baseline_audit_phase: "after"
+    baseline_run_id: "{{ site_after_run_id | default('site-after') }}"
+
+- name: Render Before -> After comparison reports on control node
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Generate Markdown, single-file HTML, and Prometheus textfile outputs
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../scripts/render_report.py"
+          - --before
+          - "{{ baseline_audit_output_dir }}/{{ site_before_run_id | default('site-before') }}"
+          - --after
+          - "{{ baseline_audit_output_dir }}/{{ site_after_run_id | default('site-after') }}"
+          - --out-md
+          - "{{ playbook_dir }}/../artifacts/report.md"
+          - --out-html
+          - "{{ playbook_dir }}/../artifacts/report.html"
+          - --out-prom
+          - "{{ playbook_dir }}/../artifacts/baseline.prom"
+      changed_when: false
