@@ -1,0 +1,29 @@
+{
+  "host": "proxy-03",
+  "group": "proxy_nodes",
+  "os": "Debian 13 (trixie)",
+  "sshd_t": "passwordauthentication no\npermitrootlogin prohibit-password\npermitemptypasswords no\nx11forwarding no\nmaxauthtries 4\nclientaliveinterval 300\nclientalivecountmax 2\nlogingracetime 30\nkbdinteractiveauthentication no\nallowagentforwarding no\n",
+  "shadow_empty_accounts": [],
+  "passwd_uid0_accounts": ["root"],
+  "ops_user_exists": true,
+  "ops_sudoers_valid": true,
+  "dac_files": {
+    "/etc/passwd": "644 root:root",
+    "/etc/group": "644 root:root",
+    "/etc/shadow": "640 root:shadow",
+    "/etc/gshadow": "640 root:shadow",
+    "/tmp": "1777 root:root"
+  },
+  "ssh_dac_issues": [],
+  "suid_count": 21,
+  "ufw_status_raw": "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n22/tcp ALLOW IN Anywhere\n23128/tcp ALLOW IN Anywhere\n",
+  "listening_ports_raw": "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\ntcp LISTEN 0 128 [::]:22 [::]:*\ntcp LISTEN 0 128 0.0.0.0:23128 0.0.0.0:*\n",
+  "fail2ban_active": true,
+  "fail2ban_sshd_jail": true,
+  "sysctl_raw": "net.ipv4.conf.all.rp_filter = 2\nnet.ipv4.conf.default.rp_filter = 2\nnet.ipv4.tcp_syncookies = 1\nnet.ipv4.conf.all.accept_redirects = 0\nnet.ipv4.conf.default.accept_redirects = 0\nnet.ipv4.conf.all.send_redirects = 0\nnet.ipv4.conf.default.send_redirects = 0\nnet.ipv4.conf.all.accept_source_route = 0\nnet.ipv4.conf.default.accept_source_route = 0\nkernel.kptr_restrict = 1\nkernel.dmesg_restrict = 1\nkernel.randomize_va_space = 2\nfs.suid_dumpable = 0\n",
+  "reboot_required": false,
+  "pending_upgrades": 0,
+  "proxy_probe_code": "407",
+  "backup_rx_present": true,
+  "backup_rx_pubkey_allowed": true
+}

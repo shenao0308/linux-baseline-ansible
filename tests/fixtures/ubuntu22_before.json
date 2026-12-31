@@ -1,0 +1,29 @@
+{
+  "host": "proxy-01",
+  "group": "proxy_nodes",
+  "os": "Ubuntu 22.04 LTS",
+  "sshd_t": "passwordauthentication yes\npermitrootlogin yes\npermitemptypasswords no\nx11forwarding yes\nmaxauthtries 6\nclientaliveinterval 0\nclientalivecountmax 3\nlogingracetime 120\n",
+  "shadow_empty_accounts": [],
+  "passwd_uid0_accounts": ["root"],
+  "ops_user_exists": false,
+  "ops_sudoers_valid": false,
+  "dac_files": {
+    "/etc/passwd": "644 root:root",
+    "/etc/group": "644 root:root",
+    "/etc/shadow": "640 root:shadow",
+    "/etc/gshadow": "640 root:shadow",
+    "/tmp": "1777 root:root"
+  },
+  "ssh_dac_issues": ["/root/.ssh/authorized_keys mode 644"],
+  "suid_count": 24,
+  "ufw_status_raw": "Status: inactive\n",
+  "listening_ports_raw": "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\ntcp LISTEN 0 128 0.0.0.0:23128 0.0.0.0:*\n",
+  "fail2ban_active": false,
+  "fail2ban_sshd_jail": false,
+  "sysctl_raw": "net.ipv4.conf.all.rp_filter = 1\nnet.ipv4.conf.default.rp_filter = 1\nnet.ipv4.tcp_syncookies = 1\nnet.ipv4.conf.all.accept_redirects = 1\nnet.ipv4.conf.default.accept_redirects = 1\nnet.ipv4.conf.all.send_redirects = 1\nnet.ipv4.conf.default.send_redirects = 1\nnet.ipv4.conf.all.accept_source_route = 0\nnet.ipv4.conf.default.accept_source_route = 0\nkernel.kptr_restrict = 0\nkernel.dmesg_restrict = 1\nkernel.randomize_va_space = 2\nfs.suid_dumpable = 2\n",
+  "reboot_required": false,
+  "pending_upgrades": 12,
+  "proxy_probe_code": "407",
+  "backup_rx_present": false,
+  "backup_rx_pubkey_allowed": null
+}
