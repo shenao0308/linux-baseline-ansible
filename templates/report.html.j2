@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux Security Baseline Report</title>
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --card: #ffffff;
+    --text: #1f2328;
+    --muted: #656d76;
+    --border: #d0d7de;
+    --pass: #1a7f37;
+    --fail: #cf222e;
+    --warn: #9a6700;
+    --manual: #0969da;
+    --exc: #8250df;
+    --bar-before: #8c959f;
+    --bar-after: #1a7f37;
+  }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .container { max-width: 1120px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0 0 8px; font-size: 24px; }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  p.meta { margin: 0; color: var(--muted); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: #f0f3f6; font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #fff;
+  }
+  .b-PASS { background: var(--pass); }
+  .b-FAIL { background: var(--fail); }
+  .b-WARN { background: var(--warn); }
+  .b-MANUAL { background: var(--manual); }
+  .b-EXCEPTION { background: var(--exc); }
+  code { background: #eff1f3; padding: 1px 5px; border-radius: 4px; }
+  .delta-pos { color: var(--pass); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <h1>Linux Security Baseline Report</h1>
+    <p class="meta">Balanced Production Hardening (Tier 2) &middot; Offline self-contained report (zero external assets)</p>
+  </div>
+
+  <div class="card">
+    <h2>Compliance Score Overview</h2>
+    <svg width="100%" viewBox="0 0 720 {{ [rows|length * 58 + 30, 80]|max }}" role="img" aria-label="Compliance score bar chart">
+      <line x1="150" y1="10" x2="150" y2="{{ rows|length * 58 + 10 }}" stroke="#d0d7de" stroke-width="1"/>
+      <line x1="650" y1="10" x2="650" y2="{{ rows|length * 58 + 10 }}" stroke="#d0d7de" stroke-dasharray="4 4" stroke-width="1"/>
+      <text x="650" y="{{ rows|length * 58 + 26 }}" font-size="11" fill="#656d76" text-anchor="middle">100</text>
+      <text x="150" y="{{ rows|length * 58 + 26 }}" font-size="11" fill="#656d76" text-anchor="middle">0</text>
+      {% for r in rows %}
+      {% set y = loop.index0 * 58 + 20 %}
+      <text x="140" y="{{ y + 18 }}" font-size="13" fill="#1f2328" text-anchor="end">{{ r.host }}</text>
+      {% if r.before_score is not none %}
+      <rect x="150" y="{{ y }}" width="{{ (r.before_score * 5)|round(1) }}" height="16" rx="3" fill="#8c959f"/>
+      <text x="{{ 156 + (r.before_score * 5)|round(1) }}" y="{{ y + 13 }}" font-size="11" fill="#57606a">{{ "%.1f"|format(r.before_score) }}</text>
+      {% endif %}
+      {% if has_after and r.after_score is not none %}
+      <rect x="150" y="{{ y + 20 }}" width="{{ (r.after_score * 5)|round(1) }}" height="16" rx="3" fill="#1a7f37"/>
+      <text x="{{ 156 + (r.after_score * 5)|round(1) }}" y="{{ y + 33 }}" font-size="11" fill="#1a7f37">{{ "%.1f"|format(r.after_score) }}</text>
+      {% endif %}
+      {% endfor %}
+    </svg>
+  </div>
+
+  <div class="card">
+    <h2>Host Summary</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Host</th><th>Group</th><th>OS</th>
+          {% if has_after %}
+          <th class="num">Before</th><th class="num">After</th><th class="num">Delta</th>
+          {% else %}
+          <th class="num">Score</th>
+          {% endif %}
+          <th class="num">PASS</th><th class="num">FAIL</th><th class="num">MANUAL</th><th class="num">EXCEPTION</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><code>{{ r.host }}</code></td>
+          <td><code>{{ r.group }}</code></td>
+          <td>{{ r.os }}</td>
+          {% if has_after %}
+          <td class="num">{{ "%.1f"|format(r.before_score) if r.before_score is not none else "-" }}</td>
+          <td class="num">{{ "%.1f"|format(r.after_score) if r.after_score is not none else "-" }}</td>
+          <td class="num{% if r.delta is not none and r.delta > 0 %} delta-pos{% endif %}">{{ "%+.1f"|format(r.delta) if r.delta is not none else "-" }}</td>
+          {% else %}
+          <td class="num">{{ "%.1f"|format(r.before_score) if r.before_score is not none else "-" }}</td>
+          {% endif %}
+          <td class="num">{{ r.counts.get("PASS", 0) }}</td>
+          <td class="num">{{ r.counts.get("FAIL", 0) }}</td>
+          <td class="num">{{ r.counts.get("MANUAL", 0) }}</td>
+          <td class="num">{{ r.counts.get("EXCEPTION", 0) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% for r in rows %}
+  <div class="card">
+    <h2>Host Details: <code>{{ r.host }}</code></h2>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th><th>Domain</th><th>Severity</th><th>Mode</th>
+          {% if has_after %}<th>Before</th><th>After</th>{% else %}<th>Status</th>{% endif %}
+          <th>Actual / Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for chk in r.checks %}
+        <tr>
+          <td><code>{{ chk.id }}</code></td>
+          <td>{{ chk.domain }}</td>
+          <td>{{ chk.severity }}</td>
+          <td>{{ chk.mode }}</td>
+          <td><span class="badge b-{{ chk.before_status }}">{{ chk.before_status }}</span></td>
+          {% if has_after %}
+          <td><span class="badge b-{{ chk.after_status }}">{{ chk.after_status }}</span></td>
+          {% endif %}
+          <td>{{ chk.reason or chk.actual }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+</div>
+</body>
+</html>

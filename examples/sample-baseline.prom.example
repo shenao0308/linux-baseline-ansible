@@ -1,0 +1,35 @@
+# HELP linux_baseline_score Weighted compliance score (0-100, excluding MANUAL/EXCEPTION).
+# TYPE linux_baseline_score gauge
+# HELP linux_baseline_check_status Check status (1=PASS, 0.5=WARN, 0=FAIL, -1=MANUAL/EXCEPTION).
+# TYPE linux_baseline_check_status gauge
+# HELP linux_baseline_checks_total Number of checks per status.
+# TYPE linux_baseline_checks_total gauge
+# HELP linux_baseline_last_run_timestamp_seconds Unix timestamp of audit run.
+# TYPE linux_baseline_last_run_timestamp_seconds gauge
+linux_baseline_score{host="proxy-01",group="proxy_nodes",phase="after"} 100.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SSH-01",severity="CRITICAL",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SSH-02",severity="HIGH",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SSH-03",severity="HIGH",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SSH-04",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SSH-05",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-ACC-01",severity="CRITICAL",mode="MANUAL"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-ACC-02",severity="CRITICAL",mode="MANUAL"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-ACC-03",severity="HIGH",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-DAC-01",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-DAC-02",severity="HIGH",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-DAC-03",severity="HIGH",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-DAC-04",severity="LOW",mode="MANUAL"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-NET-01",severity="CRITICAL",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-NET-02",severity="HIGH",mode="MANUAL"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-NET-03",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-NET-04",severity="MEDIUM",mode="EXCEPTION"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SYS-01",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-SYS-02",severity="MEDIUM",mode="AUTO"} 1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-OPS-01",severity="MEDIUM",mode="MANUAL"} -1.0
+linux_baseline_check_status{host="proxy-01",check_id="BL-OPS-02",severity="CRITICAL",mode="MANUAL"} -1.0
+linux_baseline_checks_total{host="proxy-01",status="PASS"} 13
+linux_baseline_checks_total{host="proxy-01",status="FAIL"} 0
+linux_baseline_checks_total{host="proxy-01",status="WARN"} 0
+linux_baseline_checks_total{host="proxy-01",status="MANUAL"} 6
+linux_baseline_checks_total{host="proxy-01",status="EXCEPTION"} 1
+linux_baseline_last_run_timestamp_seconds{host="proxy-01"} 1798756200
