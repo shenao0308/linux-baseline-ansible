@@ -81,3 +81,17 @@ def test_manual_checks_alert_on_active_violations():
     assert by_id["BL-ACC-02"]["status"] == "FAIL"
     assert by_id["BL-DAC-04"]["status"] == "WARN"
     assert by_id["BL-NET-02"]["status"] == "WARN"
+
+
+def test_permitrootlogin_without_password_alias_passes():
+    # OpenSSH 8.9 (Ubuntu 22.04) and 10 (Debian 13) canonicalize prohibit-password to without-password in sshd -T.
+    fixture = json.loads(Path("tests/fixtures/debian13_after.json").read_text(encoding="utf-8"))
+    fixture["sshd_t"] = fixture["sshd_t"].replace(
+        "permitrootlogin prohibit-password",
+        "permitrootlogin without-password",
+    )
+    policy = {"allowed_tcp_ports": [22, 23128], "proxy_exception_review_date": "2027-03-31"}
+    result = evaluate_host(fixture, policy, "run-alias", "after", "2026-12-31T23:00:00Z")
+    ssh02 = next(c for c in result["checks"] if c["id"] == "BL-SSH-02")
+    assert ssh02["status"] == "PASS"
+    assert result["summary"]["score"] == 100.0

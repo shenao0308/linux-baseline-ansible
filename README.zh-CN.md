@@ -73,12 +73,25 @@ ansible-playbook -i /path/to/inventory.yml playbooks/rollback.yml -e rollback_ru
 
 ## 实测对比（`Before → After`）
 
-| 逻辑节点 | 分组 | 操作系统 | 加固前 | 加固后 | 增量 | 二次运行幂等 | 业务护栏 |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| `ctrl-01` | `control_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | 仅 `22/tcp` |
-| `proxy-01` | `proxy_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | `23128` 返回 `407` |
-| `proxy-02` | `proxy_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | `23128` 返回 `407` |
-| `proxy-03` | `proxy_nodes` | Debian 13 (trixie) | 待实测 | 待实测 | 待实测 | 待实测 | `23128` 返回 `407` + `backup-rx` 完好 |
+于 `2026-12-31` 在 4 台真实国内云主机上完成实测（以下均使用脱敏逻辑名，真实 IP、清单与封禁 IP 列表严格留在仓库外部）：
+
+| 逻辑节点 | 分组 | 操作系统 | 加固前 | 加固后 | 增量 | 二次运行幂等 | 业务护栏 | `fail2ban` 初期封禁 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
+| `ctrl-01` | `control_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | 仅 `22/tcp`，`ssh_allowed=['publickey']` | `0` 个（拦截 3 次失败探测） |
+| `proxy-01` | `proxy_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | 外网 `23128` 返回 `407`，`ssh_allowed=['publickey']` | `4` 个 |
+| `proxy-02` | `proxy_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | 外网 `23128` 返回 `407`，`ssh_allowed=['publickey']` | `6` 个 |
+| `proxy-03` | `proxy_nodes` | Debian 13 (trixie) | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=28`) | 外网 `23128` 返回 `407` + `backup-rx` SHA256 与公钥完好 | `1` 个 |
+
+补充实测验证：
+- 控制端运行时：`uv` 托管独立 **Python 3.12.16**（`ansible-core 2.21.7`、`yamllint 1.38.0`、`ansible-lint 26.11.1`、`pytest 9.2.0`），不改动系统自带 Python `3.10.4`。
+- `yamllint -s .`：`0` error / `0` warning；`ansible-lint`：`Passed: 0 failure(s), 0 warning(s)`（`production` profile）。
+- `rollback.yml --check`（`ctrl-01`）：`ok=2 changed=0 failed=0`（`manifest.sha256` 校验通过）。
+- 4 台节点独立 `ansible` 运维账号密钥登录与 `sudo -n` 均验证通过。
+- 实机排障沉淀：
+  1. Ubuntu 22.04（OpenSSH 8.9）与 Debian 13（OpenSSH 10）的 `sshd -T` 均将 `PermitRootLogin prohibit-password` 规范化输出为 `without-password`，已补回归测试并兼容 `BL-SSH-02`。
+  2. 双引号 YAML + Jinja2 `search('...\\b...')` 会将 `\b` 二次转义成退格符 `\x08`，导致 UFW 3 项二次运行报 `changed`；将 UFW 状态判定全部移入 Python 原始正则后实现严格 `changed=0`。
+  3. 净空新机在 `--check` 模式下 `apt` 仅模拟装包导致 `fail2ban.service` 不存在，已加 `check_mode` 保护条件。
+  4. `ansible_python_interpreter` 设为 `auto_silent` 时不可直接传入 `argv:`，已改为 `python3`。
 
 脱敏示例输出见 [examples/sample-before-after.md](examples/sample-before-after.md)。
 

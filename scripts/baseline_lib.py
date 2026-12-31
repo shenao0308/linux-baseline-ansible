@@ -282,8 +282,8 @@ def evaluate_host(
     root_login = sshd.get("permitrootlogin", "<missing>")
     checks.append(_make_check(
         "BL-SSH-02", "SSH", "Restrict SSH root login to key-only", "HIGH", "AUTO",
-        "PASS" if root_login in {"prohibit-password", "no"} else "FAIL",
-        "permitrootlogin prohibit-password", f"permitrootlogin {root_login}", "sshd -T",
+        "PASS" if root_login in {"prohibit-password", "without-password", "no"} else "FAIL",
+        "permitrootlogin prohibit-password (or without-password)", f"permitrootlogin {root_login}", "sshd -T",
     ))
 
     empty_pw = sshd.get("permitemptypasswords", "<missing>")

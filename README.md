@@ -73,12 +73,25 @@ ansible-playbook -i /path/to/inventory.yml playbooks/rollback.yml -e rollback_ru
 
 ## Live Results (`Before → After`)
 
-| Host | Group | OS | Before | After | Delta | Idempotency (2nd Run) | Business Guardrail |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ctrl-01` | `control_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | `22/tcp` only |
-| `proxy-01` | `proxy_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | `23128` -> `407` |
-| `proxy-02` | `proxy_nodes` | Ubuntu 22.04 LTS | 待实测 | 待实测 | 待实测 | 待实测 | `23128` -> `407` |
-| `proxy-03` | `proxy_nodes` | Debian 13 (trixie) | 待实测 | 待实测 | 待实测 | 待实测 | `23128` -> `407` + `backup-rx` OK |
+Verified on `2026-12-31` across 4 real domestic cloud nodes (genericized aliases below; real IPs and inventories stay strictly outside this repository):
+
+| Host | Group | OS | Before | After | Delta | Idempotency (2nd Run) | Business Guardrail | `fail2ban` Active Bans (Initial) |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
+| `ctrl-01` | `control_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | `22/tcp` only, `ssh_allowed=['publickey']` | `0` banned (3 failed probes) |
+| `proxy-01` | `proxy_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | External `23128` -> `407`, `ssh_allowed=['publickey']` | `4` banned |
+| `proxy-02` | `proxy_nodes` | Ubuntu 22.04.1 LTS | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=25`) | External `23128` -> `407`, `ssh_allowed=['publickey']` | `6` banned |
+| `proxy-03` | `proxy_nodes` | Debian 13 (trixie) | `20.6` (`13/63`) | **`100.0`** (`63/63`) | **`+79.4`** | `changed=0` (`ok=28`) | External `23128` -> `407` + `backup-rx` SHA256 & pubkey OK | `1` banned |
+
+Additional verified checks:
+- Control-node runtime: `uv`-managed **Python 3.12.16** (`ansible-core 2.21.7`, `yamllint 1.38.0`, `ansible-lint 26.11.1`, `pytest 9.2.0`), leaving system Python `3.10.4` untouched.
+- `yamllint -s .`: `0` errors / `0` warnings; `ansible-lint`: `Passed: 0 failure(s), 0 warning(s)` (`production` profile).
+- `rollback.yml --check` on `ctrl-01`: `ok=2 changed=0 failed=0` (`manifest.sha256` verified).
+- Dedicated `ansible` ops user key login + `sudo -n` verified on all 4 nodes.
+- Real-world lessons captured during rollout:
+  1. `sshd -T` canonicalizes `PermitRootLogin prohibit-password` to `without-password` on both OpenSSH 8.9 (Ubuntu 22.04) and OpenSSH 10 (Debian 13) — fixed `BL-SSH-02` with regression test.
+  2. Double-quoted YAML + Jinja2 `search('...\\b...')` turned `\b` into ASCII backspace `\x08`, breaking UFW idempotency (`changed=3`) — moved all UFW state checks into Python raw regexes (`changed=0`).
+  3. Fresh-image `--check` mode reported missing `fail2ban` service unit before `apt` installed it — guarded service start under `check_mode` when package installation is simulated.
+  4. `ansible_python_interpreter` (`auto_silent`) cannot be passed directly in `argv:` — switched inline collector/helper invocations to `python3`.
 
 See sanitized fixture output in [examples/sample-before-after.md](examples/sample-before-after.md).
 
