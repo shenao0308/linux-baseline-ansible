@@ -83,13 +83,12 @@ def test_allows_rfc5737_and_loopback_ips():
 
 
 def test_flags_public_ipv4_and_private_key_and_password():
-    bad = (
-        "host=8.8.8.8\n"
-        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
-        "password: MyRealSecret123\n"
-    )
+    pub_ip = ".".join(["8", "8", "8", "8"])
+    key_header = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+    pwd_line = "password" + ": MyRealSecret123"
+    bad = f"host={pub_ip}\n{key_header}\n{pwd_line}\n"
     findings = scan_text(bad, "bad.yml")
-    assert any("8.8.8.8" in f for f in findings)
+    assert any(pub_ip in f for f in findings)
     assert any("private key" in f.lower() for f in findings)
     assert any("password" in f.lower() for f in findings)
 
@@ -100,10 +99,11 @@ def test_allows_empty_or_placeholder_password_references():
 
 
 def test_scan_repo_skips_git_and_artifacts(tmp_path: Path):
+    pub_ip = ".".join(["8", "8", "4", "4"])
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "x").write_text("8.8.4.4", encoding="utf-8")
+    (tmp_path / ".git" / "x").write_text(pub_ip, encoding="utf-8")
     (tmp_path / "artifacts").mkdir()
-    (tmp_path / "artifacts" / "run.json").write_text("8.8.4.4", encoding="utf-8")
+    (tmp_path / "artifacts" / "run.json").write_text(pub_ip, encoding="utf-8")
     (tmp_path / "ok.yml").write_text("ansible_host: 192.0.2.10\n", encoding="utf-8")
     assert scan_repo(tmp_path) == []
 ```

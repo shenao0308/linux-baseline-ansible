@@ -1,0 +1,61 @@
+---
+# Shared policy and runtime settings for Balanced Production Hardening (Tier 2).
+baseline_backup_root: "/var/backups/linux-baseline"
+baseline_run_id: "{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%SZ') }}"
+baseline_audit_phase: "manual"
+baseline_audit_output_dir: "{{ playbook_dir }}/../artifacts/runs"
+
+# Dedicated automation ops account (retains root key login for emergency fallback).
+baseline_ops_user: "ansible"
+baseline_ops_pubkey_path: "~/.ssh/id_ed25519_ansible.pub"
+
+# SSH hardening policy (First-Match Wins via 10-baseline.conf).
+baseline_sshd_dropin: "/etc/ssh/sshd_config.d/10-baseline.conf"
+baseline_sshd_settings:
+  passwordauthentication: "no"
+  permitrootlogin: "prohibit-password"
+  permitemptypasswords: "no"
+  x11forwarding: "no"
+  maxauthtries: "4"
+  clientaliveinterval: "300"
+  clientalivecountmax: "2"
+  logingracetime: "30"
+  kbdinteractiveauthentication: "no"
+  allowagentforwarding: "no"
+
+# Kernel sysctl parameters (rp_filter=2 loose mode prevents asymmetric cloud routing drops).
+baseline_sysctl_file: "/etc/sysctl.d/99-linux-baseline.conf"
+baseline_sysctl_params:
+  net.ipv4.conf.all.rp_filter: "2"
+  net.ipv4.conf.default.rp_filter: "2"
+  net.ipv4.tcp_syncookies: "1"
+  net.ipv4.conf.all.accept_redirects: "0"
+  net.ipv4.conf.default.accept_redirects: "0"
+  net.ipv4.conf.all.send_redirects: "0"
+  net.ipv4.conf.default.send_redirects: "0"
+  net.ipv4.conf.all.accept_source_route: "0"
+  net.ipv4.conf.default.accept_source_route: "0"
+  kernel.kptr_restrict: "1"
+  kernel.dmesg_restrict: "1"
+  kernel.randomize_va_space: "2"
+  fs.suid_dumpable: "0"
+
+# Fail2ban settings (backend=systemd for Debian 13 and Ubuntu 22.04 parity).
+baseline_fail2ban_jail: "/etc/fail2ban/jail.d/sshd-baseline.local"
+baseline_fail2ban_maxretry: 5
+baseline_fail2ban_findtime: "10m"
+baseline_fail2ban_bantime: "1h"
+
+# Documented risk-acceptance metadata.
+baseline_proxy_tls_review_date: "2027-03-31"
+
+# Default allowed TCP ports (overridden per group).
+baseline_allowed_tcp_ports:
+  - 22
+
+# Optional restricted backup receiver account to protect if present.
+baseline_protected_backup_user: "backup-rx"
+
+# Business check defaults.
+baseline_expect_proxy_407: false
+baseline_proxy_port: 23128

@@ -1,0 +1,16 @@
+---
+extends: default
+
+ignore: |
+  .git/
+  .venv/
+  artifacts/
+
+rules:
+  line-length:
+    max: 160
+    level: warning
+  truthy:
+    allowed-values: ["true", "false", "yes", "no"]
+  comments-indentation: disable
+  document-start: disable

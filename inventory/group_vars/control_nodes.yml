@@ -1,0 +1,5 @@
+---
+# Control node exposes SSH only.
+baseline_allowed_tcp_ports:
+  - 22
+baseline_expect_proxy_407: false

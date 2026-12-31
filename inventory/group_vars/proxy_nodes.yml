@@ -1,0 +1,7 @@
+---
+# Proxy nodes expose SSH and Tinyproxy (BasicAuth HTTP; TLS tracked as BL-NET-04 EXCEPTION).
+baseline_allowed_tcp_ports:
+  - 22
+  - 23128
+baseline_expect_proxy_407: true
+baseline_proxy_port: 23128

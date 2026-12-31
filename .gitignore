@@ -1,0 +1,28 @@
+# Real inventories, keys & credentials (never commit)
+inventory.yml
+!inventory/inventory.example.yml
+host_vars/
+*.env
+!.env.example
+*.key
+*.pem
+*.pub
+*.asc
+*.gpg
+id_ed25519*
+known_hosts*
+*.retry
+
+# Runtime artifacts & reports containing real host data
+artifacts/
+reports/
+backups/
+*.prom
+
+# Python & tooling caches
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+.DS_Store
+Thumbs.db
