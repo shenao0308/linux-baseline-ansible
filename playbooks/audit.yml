@@ -14,6 +14,11 @@
       delegate_facts: true
       become: false
   vars:
-    baseline_effective_run_id: "{{ (baseline_run_id | string) if (baseline_run_id | default('') | string | length) > 0 else hostvars['localhost']['_baseline_audit_gen_run_id'] }}"
+    baseline_effective_run_id: >-
+      {{
+        (baseline_run_id | string)
+        if (baseline_run_id | default('') | string | length) > 0
+        else hostvars['localhost']['_baseline_audit_gen_run_id']
+      }}
   roles:
     - role: baseline_audit

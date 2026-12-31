@@ -2,7 +2,7 @@
 - name: Verify at least one real SSH public key exists and PubkeyAuthentication is allowed
   ansible.builtin.command:
     argv:
-      - "{{ ansible_python_interpreter | default('python3') }}"
+      - python3
       - -c
       - |
         import os, pwd, re, subprocess, sys
@@ -35,7 +35,7 @@
 - name: Ensure Include /etc/ssh/sshd_config.d/*.conf precedes active directives
   ansible.builtin.command:
     argv:
-      - "{{ ansible_python_interpreter | default('python3') }}"
+      - python3
       - -c
       - |
         import os, re, shutil, subprocess, sys
@@ -110,7 +110,7 @@
   block:
     - name: Render 10-baseline.conf
       ansible.builtin.template:
-        src: "{{ playbook_dir }}/../templates/sshd_baseline.conf.j2"
+        src: "{{ playbook_dir | dirname }}/templates/sshd_baseline.conf.j2"
         dest: "{{ baseline_sshd_dropin }}"
         owner: root
         group: root

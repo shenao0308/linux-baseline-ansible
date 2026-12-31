@@ -1,0 +1,11 @@
+---
+# Four roles intentionally share the unified baseline_* variable contract
+# defined in inventory/group_vars/all.yml.
+skip_list:
+  - var-naming[no-role-prefix]
+exclude_paths:
+  - .git/
+  - .github/
+  - .venv/
+  - artifacts/
+  - docs/
